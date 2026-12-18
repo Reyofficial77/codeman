@@ -45,10 +45,21 @@ export function verifySameOrigin(request: NextRequest): boolean {
     return true;
   }
   try {
-    const reqOrigin = new URL(originHeader).origin;
+    const reqUrl = new URL(originHeader);
+    const reqOrigin = reqUrl.origin;
     if (reqOrigin === request.nextUrl.origin) return true;
+
     const configured = process.env.APP_URL?.trim();
     if (configured && reqOrigin === new URL(configured).origin) return true;
+
+    const forwardedHost = request.headers.get('x-forwarded-host')?.split(',')[0].trim();
+    const forwardedProto =
+      request.headers.get('x-forwarded-proto')?.split(',')[0].trim() || 'https';
+    if (forwardedHost && reqOrigin === `${forwardedProto}://${forwardedHost}`) return true;
+
+    const host = request.headers.get('host')?.trim();
+    if (host && reqUrl.host === host) return true;
+
     return false;
   } catch {
     return false;
