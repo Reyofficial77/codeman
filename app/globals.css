@@ -166,6 +166,41 @@ button:not(:disabled),
   border-color: var(--border-subtle);
 }
 
+.cm-host .cm-tooltip.cm-tooltip-autocomplete {
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: var(--shadow-level-1);
+  color: var(--text-primary);
+  font-family: var(--font-mono), ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  overflow: hidden;
+  padding: 4px;
+}
+
+.cm-host .cm-tooltip.cm-tooltip-autocomplete > ul > li {
+  border-radius: 4px;
+  color: var(--text-primary);
+  padding: 4px 8px;
+}
+
+.cm-host .cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected] {
+  background-color: var(--accent-subtle);
+  color: var(--text-primary);
+}
+
+.cm-host .cm-tooltip-autocomplete .cm-completionDetail {
+  color: var(--text-muted);
+  font-style: normal;
+  margin-left: 10px;
+}
+
+.cm-host .cm-tooltip-autocomplete .cm-completionMatchedText {
+  color: var(--accent-text);
+  text-decoration: none;
+  font-weight: 600;
+}
+
 .ui-transition {
   transition-property: background-color, border-color, color, opacity, transform;
   transition-duration: 120ms;

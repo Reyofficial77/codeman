@@ -5,6 +5,24 @@ export interface EmmetExpansion {
   cursorOffset: number;
 }
 
+export interface MarkupSuggestion {
+  label: string;
+  detail: string;
+  from: number;
+  to: number;
+  insertText: string;
+  cursorOffset: number;
+  boost: number;
+  type: 'keyword' | 'snippet';
+  isEmmetSnippet?: boolean;
+}
+
+export interface MarkupCompletionList {
+  from: number;
+  filter: boolean;
+  options: MarkupSuggestion[];
+}
+
 const VOID_TAGS = new Set([
   'area',
   'base',
@@ -20,6 +38,38 @@ const VOID_TAGS = new Set([
   'source',
   'track',
   'wbr',
+]);
+
+const POPULAR_HTML_TAGS = new Set([
+  'a',
+  'article',
+  'aside',
+  'button',
+  'div',
+  'footer',
+  'form',
+  'h1',
+  'h2',
+  'h3',
+  'header',
+  'img',
+  'input',
+  'label',
+  'li',
+  'link',
+  'main',
+  'meta',
+  'nav',
+  'ol',
+  'p',
+  'script',
+  'section',
+  'select',
+  'span',
+  'style',
+  'table',
+  'textarea',
+  'ul',
 ]);
 
 const KNOWN_HTML_TAGS = new Set([
@@ -694,8 +744,27 @@ export function expandHtmlAtCursor(
   }
 
   const hasOperator = /[>+^*.\[\]{}():#]/.test(token);
-  if (!hasOperator && !KNOWN_HTML_TAGS.has(token.toLowerCase())) {
-    return null;
+  if (!hasOperator) {
+    const lowerTag = token.toLowerCase();
+    if (!KNOWN_HTML_TAGS.has(lowerTag)) {
+      return null;
+    }
+    if (VOID_TAGS.has(lowerTag)) {
+      const text = `<${lowerTag}>`;
+      return {
+        from: lineFrom + start,
+        to: lineFrom + col,
+        text,
+        cursorOffset: text.length,
+      };
+    }
+    const openPart = `<${lowerTag}>`;
+    return {
+      from: lineFrom + start,
+      to: lineFrom + col,
+      text: `${openPart}</${lowerTag}>`,
+      cursorOffset: openPart.length,
+    };
   }
 
   const parser = new EmmetParser(token);
@@ -714,6 +783,112 @@ export function expandHtmlAtCursor(
     text,
     cursorOffset,
   };
+}
+
+function summarizeExpansion(text: string): string {
+  const compact = text.replace(/\s+/g, ' ').trim();
+  return compact.length > 48 ? `${compact.slice(0, 45)}...` : compact;
+}
+
+export function getHtmlCompletions(
+  lineText: string,
+  col: number,
+  lineFrom: number
+): MarkupCompletionList | null {
+  const before = lineText.slice(0, col);
+  const after = lineText.slice(col);
+
+  // Let CodeMirror handle attributes (`<div class`) and closing tags (`</div`).
+  if (/<[a-zA-Z][a-zA-Z0-9-]*\s+[^<>]*$/.test(before) || /<\/[a-zA-Z0-9-]*$/.test(before)) {
+    return null;
+  }
+
+  // 1. Angle-bracket tag typing: `<`, `<n`, `<nav`
+  const angleMatch = /<([a-zA-Z][a-zA-Z0-9-]*)?$/.exec(before);
+  if (angleMatch && !after.startsWith('>')) {
+    const prefix = (angleMatch[1] ?? '').toLowerCase();
+    const from = lineFrom + before.length - angleMatch[0].length;
+    const to = lineFrom + col;
+    const options: MarkupSuggestion[] = [];
+
+    for (const tag of KNOWN_HTML_TAGS) {
+      if (prefix && !tag.startsWith(prefix)) continue;
+      const isVoid = VOID_TAGS.has(tag);
+      const openPart = `<${tag}>`;
+      const insertText = isVoid ? openPart : `${openPart}</${tag}>`;
+      const boost = tag === prefix ? 50 : POPULAR_HTML_TAGS.has(tag) ? 10 : 0;
+      options.push({
+        label: `<${tag}>`,
+        detail: insertText,
+        from,
+        to,
+        insertText,
+        cursorOffset: isVoid ? insertText.length : openPart.length,
+        boost,
+        type: 'keyword',
+      });
+    }
+
+    return options.length > 0 ? { from, filter: true, options } : null;
+  }
+
+  // 2. Emmet expressions with operators (`ul>li*4>a`, `div.container`, `.card`, `#app`, `!`)
+  const extracted = extractEmmetToken(before);
+  if (extracted) {
+    const { token } = extracted;
+    if (token === '!' || token === 'link:css' || /[>+^*.\[\]{}():#]/.test(token)) {
+      const exp = expandHtmlAtCursor(lineText, col, lineFrom);
+      if (exp) {
+        return {
+          from: exp.from,
+          filter: false,
+          options: [
+            {
+              label: token,
+              detail: summarizeExpansion(exp.text),
+              from: exp.from,
+              to: exp.to,
+              insertText: exp.text,
+              cursorOffset: exp.cursorOffset,
+              boost: 99,
+              type: 'snippet',
+              isEmmetSnippet: true,
+            },
+          ],
+        };
+      }
+      return null;
+    }
+  }
+
+  // 3. Bare markup name without `<`: `nav`, `na`, `div`, `sec`, `a`
+  const bareMatch = /(^|[\s>])([a-zA-Z][a-zA-Z0-9-]*)$/.exec(before);
+  if (!bareMatch) return null;
+
+  const prefix = bareMatch[2].toLowerCase();
+  const from = lineFrom + before.length - bareMatch[2].length;
+  const to = lineFrom + col;
+  const options: MarkupSuggestion[] = [];
+
+  for (const tag of KNOWN_HTML_TAGS) {
+    if (!tag.startsWith(prefix)) continue;
+    const isVoid = VOID_TAGS.has(tag);
+    const openPart = `<${tag}>`;
+    const insertText = isVoid ? openPart : `${openPart}</${tag}>`;
+    const boost = tag === prefix ? 50 : POPULAR_HTML_TAGS.has(tag) ? 10 : 0;
+    options.push({
+      label: tag,
+      detail: insertText,
+      from,
+      to,
+      insertText,
+      cursorOffset: isVoid ? insertText.length : openPart.length,
+      boost,
+      type: 'keyword',
+    });
+  }
+
+  return options.length > 0 ? { from, filter: true, options } : null;
 }
 
 const CSS_EXACT_MAP: Record<string, string> = {
@@ -836,4 +1011,54 @@ export function expandCssAtCursor(
     text,
     cursorOffset: text.length,
   };
+}
+
+export function getCssCompletions(
+  lineText: string,
+  col: number,
+  lineFrom: number
+): MarkupCompletionList | null {
+  const before = lineText.slice(0, col);
+  const match = /(^|[\s{;])([a-zA-Z]+(?:-?\d+(?:\.\d+)?(?:%|px|rem|em|vh|vw|dvh)?)?)$/.exec(
+    before
+  );
+  if (!match) return null;
+
+  const token = match[2];
+  const lower = token.toLowerCase();
+  const from = lineFrom + before.length - token.length;
+  const to = lineFrom + col;
+  const options: MarkupSuggestion[] = [];
+
+  const exactExp = expandCssAtCursor(lineText, col, lineFrom);
+  if (exactExp) {
+    options.push({
+      label: token,
+      detail: exactExp.text,
+      from: exactExp.from,
+      to: exactExp.to,
+      insertText: exactExp.text,
+      cursorOffset: exactExp.cursorOffset,
+      boost: 99,
+      type: 'snippet',
+      isEmmetSnippet: true,
+    });
+  }
+
+  for (const [abbr, value] of Object.entries(CSS_EXACT_MAP)) {
+    if (!abbr.startsWith(lower) || abbr === lower) continue;
+    const emptySlot = value.indexOf(': ;');
+    options.push({
+      label: abbr,
+      detail: value,
+      from,
+      to,
+      insertText: value,
+      cursorOffset: emptySlot !== -1 ? emptySlot + 2 : value.length,
+      boost: 40,
+      type: 'snippet',
+    });
+  }
+
+  return options.length > 0 ? { from, filter: true, options } : null;
 }

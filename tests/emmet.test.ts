@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { expandCssAtCursor, expandHtmlAtCursor } from '@/lib/emmet';
+import {
+  expandCssAtCursor,
+  expandHtmlAtCursor,
+  getCssCompletions,
+  getHtmlCompletions,
+} from '@/lib/emmet';
 
 describe('emmet', () => {
   it('completes unclosed opening tags on Tab for any tag', () => {
@@ -33,6 +38,24 @@ describe('emmet', () => {
       to: 16,
       text: '<img src="a.png">',
       cursorOffset: 17,
+    });
+  });
+
+  it('expands bare HTML tag names like nav and a into complete tags', () => {
+    const bareNav = expandHtmlAtCursor('  nav', 5, 0);
+    expect(bareNav).toEqual({
+      from: 2,
+      to: 5,
+      text: '<nav></nav>',
+      cursorOffset: 5,
+    });
+
+    const bareA = expandHtmlAtCursor('a', 1, 0);
+    expect(bareA).toEqual({
+      from: 0,
+      to: 1,
+      text: '<a></a>',
+      cursorOffset: 3,
     });
   });
 
@@ -71,6 +94,33 @@ describe('emmet', () => {
     );
   });
 
+  it('provides autocomplete suggestions for bare tag prefixes, <tag prefixes, and Emmet', () => {
+    const bareNa = getHtmlCompletions('  na', 4, 10);
+    expect(bareNa?.from).toBe(12);
+    expect(bareNa?.filter).toBe(true);
+    expect(bareNa?.options.find((o) => o.label === 'nav')).toMatchObject({
+      label: 'nav',
+      insertText: '<nav></nav>',
+      cursorOffset: 5,
+    });
+
+    const angleNa = getHtmlCompletions('<na', 3, 0);
+    expect(angleNa?.from).toBe(0);
+    expect(angleNa?.options.find((o) => o.label === '<nav>')).toMatchObject({
+      label: '<nav>',
+      insertText: '<nav></nav>',
+      cursorOffset: 5,
+    });
+
+    const emmet = getHtmlCompletions('ul>li*4>a', 9, 0);
+    expect(emmet?.filter).toBe(false);
+    expect(emmet?.options[0]?.isEmmetSnippet).toBe(true);
+
+    expect(getHtmlCompletions('<div cl', 7, 0)).toBeNull();
+    expect(getHtmlCompletions('</n', 3, 0)).toBeNull();
+    expect(getHtmlCompletions('Codeman', 7, 0)).toBeNull();
+  });
+
   it('expands ! to HTML5 boilerplate and ignores non-HTML words', () => {
     const doc = expandHtmlAtCursor('!', 1, 0);
     expect(doc?.text).toContain('<!DOCTYPE html>');
@@ -80,12 +130,18 @@ describe('emmet', () => {
     expect(expandHtmlAtCursor('hello', 5, 0)).toBeNull();
   });
 
-  it('expands CSS Emmet abbreviations', () => {
+  it('expands and suggests CSS Emmet abbreviations', () => {
     expect(expandCssAtCursor('  df', 4, 0)?.text).toBe('display: flex;');
     expect(expandCssAtCursor('  jcc', 5, 0)?.text).toBe('justify-content: center;');
     expect(expandCssAtCursor('  m0', 4, 0)?.text).toBe('margin: 0;');
     expect(expandCssAtCursor('  p16', 5, 0)?.text).toBe('padding: 16px;');
     expect(expandCssAtCursor('  w100%', 7, 0)?.text).toBe('width: 100%;');
     expect(expandCssAtCursor('  color: df', 11, 0)).toBeNull();
+
+    const cssSug = getCssCompletions('  df', 4, 0);
+    expect(cssSug?.options[0]).toMatchObject({
+      label: 'df',
+      insertText: 'display: flex;',
+    });
   });
 });

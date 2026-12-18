@@ -11,18 +11,30 @@ import {
 } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import {
+  acceptCompletion,
   autocompletion,
   closeBrackets,
   closeBracketsKeymap,
   closeCompletion,
+  completionStatus,
+  pickedCompletion,
+  type Completion,
+  type CompletionContext,
+  type CompletionResult,
 } from '@codemirror/autocomplete';
 import { searchKeymap } from '@codemirror/search';
 import { HighlightStyle, bracketMatching, syntaxHighlighting } from '@codemirror/language';
 import { tags } from '@lezer/highlight';
-import { html as htmlLang } from '@codemirror/lang-html';
-import { css as cssLang } from '@codemirror/lang-css';
+import { html as htmlLang, htmlCompletionSource } from '@codemirror/lang-html';
+import { css as cssLang, cssLanguage } from '@codemirror/lang-css';
 import { javascript as jsLang } from '@codemirror/lang-javascript';
-import { expandCssAtCursor, expandHtmlAtCursor } from '@/lib/emmet';
+import {
+  expandCssAtCursor,
+  expandHtmlAtCursor,
+  getCssCompletions,
+  getHtmlCompletions,
+  type MarkupSuggestion,
+} from '@/lib/emmet';
 import type { PanelKey, ThemeMode } from '@/lib/types';
 
 interface CodeMirrorPanelProps {
@@ -50,6 +62,49 @@ const cmHighlightStyle = HighlightStyle.define([
   { tag: tags.comment, color: 'var(--cm-comment)', fontStyle: 'italic' },
   { tag: tags.invalid, color: 'var(--cm-invalid)' },
 ]);
+
+function toCodeMirrorCompletions(items: MarkupSuggestion[]): Completion[] {
+  return items.map((item) => ({
+    label: item.label,
+    detail: item.detail,
+    type: item.type,
+    boost: item.boost,
+    apply: (view, completion) => {
+      view.dispatch({
+        changes: { from: item.from, to: item.to, insert: item.insertText },
+        selection: { anchor: item.from + item.cursorOffset },
+        annotations: pickedCompletion.of(completion),
+        scrollIntoView: true,
+      });
+    },
+  }));
+}
+
+function htmlMarkupCompletionSource(context: CompletionContext): CompletionResult | null {
+  const line = context.state.doc.lineAt(context.pos);
+  const col = context.pos - line.from;
+  const result = getHtmlCompletions(line.text, col, line.from);
+  if (result) {
+    return {
+      from: result.from,
+      filter: result.filter,
+      options: toCodeMirrorCompletions(result.options),
+    };
+  }
+  return htmlCompletionSource(context);
+}
+
+function cssEmmetCompletionSource(context: CompletionContext): CompletionResult | null {
+  const line = context.state.doc.lineAt(context.pos);
+  const col = context.pos - line.from;
+  const result = getCssCompletions(line.text, col, line.from);
+  if (!result) return null;
+  return {
+    from: result.from,
+    filter: result.filter,
+    options: toCodeMirrorCompletions(result.options),
+  };
+}
 
 export async function formatCode(panelKey: PanelKey, code: string): Promise<string> {
   const prettier = await import('prettier/standalone');
@@ -109,7 +164,19 @@ export function CodeMirrorPanel({
     if (!host) return;
 
     const langExt =
-      panelKey === 'html' ? htmlLang() : panelKey === 'css' ? cssLang() : jsLang();
+      panelKey === 'html'
+        ? htmlLang()
+        : panelKey === 'css'
+          ? [cssLang(), cssLanguage.data.of({ autocomplete: cssEmmetCompletionSource })]
+          : jsLang();
+
+    const completionExt =
+      panelKey === 'html'
+        ? autocompletion({
+            override: [htmlMarkupCompletionSource],
+            activateOnTyping: true,
+          })
+        : autocompletion({ activateOnTyping: true });
 
     const state = EditorState.create({
       doc: value,
@@ -120,7 +187,7 @@ export function CodeMirrorPanel({
         history(),
         bracketMatching(),
         closeBrackets(),
-        autocompletion(),
+        completionExt,
         EditorState.tabSize.of(2),
         syntaxHighlighting(cmHighlightStyle),
         langExt,
@@ -147,14 +214,19 @@ export function CodeMirrorPanel({
                   panelKey === 'html'
                     ? expandHtmlAtCursor(line.text, col, line.from)
                     : expandCssAtCursor(line.text, col, line.from);
-                if (!exp) return false;
-                closeCompletion(view);
-                view.dispatch({
-                  changes: { from: exp.from, to: exp.to, insert: exp.text },
-                  selection: { anchor: exp.from + exp.cursorOffset },
-                  scrollIntoView: true,
-                });
-                return true;
+                if (exp) {
+                  closeCompletion(view);
+                  view.dispatch({
+                    changes: { from: exp.from, to: exp.to, insert: exp.text },
+                    selection: { anchor: exp.from + exp.cursorOffset },
+                    scrollIntoView: true,
+                  });
+                  return true;
+                }
+                if (completionStatus(view.state) === 'active') {
+                  return acceptCompletion(view);
+                }
+                return false;
               },
             },
           ])
