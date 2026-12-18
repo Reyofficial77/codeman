@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { RotateCw, X } from 'lucide-react';
 import type { RuntimeErrorItem } from '@/lib/types';
 
@@ -23,8 +23,14 @@ export function PreviewPane({
   autoUpdate,
   disableJs,
 }: PreviewPaneProps) {
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+
   useEffect(() => {
     function handleMessage(event: MessageEvent) {
+      if (event.origin !== 'null') return;
+      if (iframeRef.current?.contentWindow && event.source !== iframeRef.current.contentWindow) {
+        return;
+      }
       const payload = event.data as {
         source?: unknown;
         type?: unknown;
@@ -34,9 +40,11 @@ export function PreviewPane({
       if (!payload || payload.source !== 'codeman-preview' || payload.type !== 'error') {
         return;
       }
+      const safeMessage =
+        typeof payload.message === 'string' ? payload.message.slice(0, 300) : 'Runtime error';
       onRuntimeError({
-        message: typeof payload.message === 'string' ? payload.message : 'Runtime error',
-        line: typeof payload.line === 'number' ? payload.line : 0,
+        message: safeMessage,
+        line: typeof payload.line === 'number' && Number.isFinite(payload.line) ? payload.line : 0,
       });
     }
 
@@ -105,6 +113,7 @@ export function PreviewPane({
 
       <div className="relative flex-1 min-h-0" style={{ backgroundColor: 'var(--preview-bg)' }}>
         <iframe
+          ref={iframeRef}
           title="Live preview"
           sandbox="allow-scripts"
           srcDoc={srcDoc}

@@ -1,14 +1,14 @@
 import { NextResponse } from 'next/server';
 import { getPenById } from '@/lib/db';
-import { getServerSession } from '@/lib/session-server';
+import { getServerSession, isValidPenId } from '@/lib/session-server';
 
 export async function GET(
   _request: Request,
   context: { params: Promise<{ id: string; ext: string }> }
 ) {
   const { id, ext } = await context.params;
-  if (ext !== 'html' && ext !== 'css' && ext !== 'js') {
-    return new NextResponse('Unsupported extension.', { status: 404 });
+  if (!isValidPenId(id) || (ext !== 'html' && ext !== 'css' && ext !== 'js')) {
+    return new NextResponse('Not found.', { status: 404 });
   }
 
   const pen = await getPenById(id);
@@ -19,7 +19,10 @@ export async function GET(
   if (pen.visibility === 'private') {
     const session = await getServerSession();
     if (!session || session.sub !== pen.userId) {
-      return new NextResponse('Private pen.', { status: 403 });
+      return new NextResponse('Private pen.', {
+        status: 403,
+        headers: { 'Cache-Control': 'private, no-store' },
+      });
     }
   }
 
@@ -31,7 +34,7 @@ export async function GET(
       'X-Content-Type-Options': 'nosniff',
       'X-Robots-Tag': 'noindex, nofollow',
       'X-CodeMan-Notice': 'Raw output - not for production use',
-      'Cache-Control': 'public, max-age=60',
+      'Cache-Control': pen.visibility === 'public' ? 'public, max-age=60' : 'private, no-store',
     },
   });
 }

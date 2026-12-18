@@ -14,8 +14,38 @@ export interface SessionPayload {
   exp: number;
 }
 
-function getAuthSecret(): string {
-  return process.env.AUTH_SECRET || 'codeman-local-dev-secret-change-in-production';
+const DEV_FALLBACK_SECRET = 'codeman-local-dev-secret-change-in-production';
+const DUMMY_SALT = '00000000000000000000000000000000';
+
+export function getAuthSecret(): string {
+  const secret = process.env.AUTH_SECRET?.trim() ?? '';
+  if (process.env.NODE_ENV === 'production') {
+    if (secret.length < 32) {
+      throw new Error('AUTH_SECRET must be configured with at least 32 characters in production.');
+    }
+    return secret;
+  }
+  return secret.length >= 16 ? secret : DEV_FALLBACK_SECRET;
+}
+
+export function safeEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+export function sanitizeAvatarUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.length > 500) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
 }
 
 export function hashPassword(password: string): string {
@@ -32,6 +62,15 @@ export function verifyPassword(password: string, storedHash: string | null): boo
   const expected = Buffer.from(expectedHex, 'hex');
   if (derived.length !== expected.length) return false;
   return crypto.timingSafeEqual(derived, expected);
+}
+
+export function verifyPasswordConstantTime(password: string, storedHash: string | null): boolean {
+  if (!storedHash || !storedHash.includes(':')) {
+    // Perform equivalent scrypt work to mitigate user enumeration via timing.
+    crypto.scryptSync(password, DUMMY_SALT, 64);
+    return false;
+  }
+  return verifyPassword(password, storedHash);
 }
 
 function toBase64Url(input: Buffer | string): string {
@@ -51,12 +90,15 @@ function sign(data: string): string {
   return toBase64Url(crypto.createHmac('sha256', getAuthSecret()).update(data).digest());
 }
 
-export function createSessionToken(user: Pick<User, 'id' | 'email' | 'name' | 'avatarUrl'>, nowMs = Date.now()): string {
+export function createSessionToken(
+  user: Pick<User, 'id' | 'email' | 'name' | 'avatarUrl'>,
+  nowMs = Date.now()
+): string {
   const payload: SessionPayload = {
     sub: user.id,
     email: user.email,
     name: user.name,
-    avatarUrl: user.avatarUrl,
+    avatarUrl: sanitizeAvatarUrl(user.avatarUrl),
     exp: Math.floor(nowMs / 1000) + SESSION_MAX_AGE_SECONDS,
   };
   const encoded = toBase64Url(JSON.stringify(payload));
@@ -64,15 +106,24 @@ export function createSessionToken(user: Pick<User, 'id' | 'email' | 'name' | 'a
   return `${encoded}.${sig}`;
 }
 
-export function verifySessionToken(token: string | undefined | null, nowMs = Date.now()): SessionPayload | null {
+export function verifySessionToken(
+  token: string | undefined | null,
+  nowMs = Date.now()
+): SessionPayload | null {
   if (!token || !token.includes('.')) return null;
-  const [encoded, sig] = token.split('.');
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [encoded, sig] = parts;
   if (!encoded || !sig) return null;
 
-  const expectedSig = sign(encoded);
-  const sigBuf = Buffer.from(sig);
-  const expectedBuf = Buffer.from(expectedSig);
-  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+  let expectedSig: string;
+  try {
+    expectedSig = sign(encoded);
+  } catch {
+    return null;
+  }
+
+  if (!safeEqual(sig, expectedSig)) {
     return null;
   }
 
@@ -96,14 +147,14 @@ export function toPublicUser(user: User | SessionPayload): PublicUser {
       id: user.sub,
       email: user.email,
       name: user.name,
-      avatarUrl: user.avatarUrl,
+      avatarUrl: sanitizeAvatarUrl(user.avatarUrl),
     };
   }
   return {
     id: user.id,
     email: user.email,
     name: user.name,
-    avatarUrl: user.avatarUrl,
+    avatarUrl: sanitizeAvatarUrl(user.avatarUrl),
   };
 }
 
@@ -191,6 +242,7 @@ export async function exchangeOAuthCodeForProfile(
       headers: {
         Accept: 'application/json',
         'Content-Type': 'application/json',
+        'User-Agent': 'CodeMan-OAuth',
       },
       body: JSON.stringify({
         client_id: creds.clientId,
@@ -199,49 +251,56 @@ export async function exchangeOAuthCodeForProfile(
         redirect_uri: redirectUri,
       }),
     });
+    if (!tokenRes.ok) {
+      throw new Error('GitHub token exchange failed');
+    }
     const tokenData = (await tokenRes.json()) as { access_token?: string };
     if (!tokenData.access_token) {
       throw new Error('GitHub token exchange failed');
     }
 
-    const userRes = await fetch('https://api.github.com/user', {
-      headers: {
-        Authorization: `Bearer ${tokenData.access_token}`,
-        Accept: 'application/json',
-      },
-    });
+    const [userRes, emailsRes] = await Promise.all([
+      fetch('https://api.github.com/user', {
+        headers: {
+          Authorization: `Bearer ${tokenData.access_token}`,
+          Accept: 'application/json',
+          'User-Agent': 'CodeMan-OAuth',
+        },
+      }),
+      fetch('https://api.github.com/user/emails', {
+        headers: {
+          Authorization: `Bearer ${tokenData.access_token}`,
+          Accept: 'application/json',
+          'User-Agent': 'CodeMan-OAuth',
+        },
+      }),
+    ]);
+
+    if (!userRes.ok || !emailsRes.ok) {
+      throw new Error('Failed to fetch GitHub user profile');
+    }
+
     const userJson = (await userRes.json()) as {
-      email?: string | null;
       name?: string | null;
       login?: string;
       avatar_url?: string | null;
     };
+    const emails = (await emailsRes.json()) as Array<{
+      email: string;
+      primary: boolean;
+      verified: boolean;
+    }>;
 
-    let email = userJson.email ?? null;
-    if (!email) {
-      const emailsRes = await fetch('https://api.github.com/user/emails', {
-        headers: {
-          Authorization: `Bearer ${tokenData.access_token}`,
-          Accept: 'application/json',
-        },
-      });
-      const emails = (await emailsRes.json()) as Array<{
-        email: string;
-        primary: boolean;
-        verified: boolean;
-      }>;
-      const primary = emails.find((e) => e.primary && e.verified) ?? emails.find((e) => e.verified) ?? emails[0];
-      email = primary?.email ?? null;
-    }
-
-    if (!email) {
-      throw new Error('No email available from GitHub account');
+    const verifiedPrimary =
+      emails.find((e) => e.primary && e.verified) ?? emails.find((e) => e.verified);
+    if (!verifiedPrimary?.email) {
+      throw new Error('No verified email available from GitHub account');
     }
 
     return {
-      email: email.toLowerCase(),
-      name: userJson.name || userJson.login || null,
-      avatarUrl: userJson.avatar_url ?? null,
+      email: verifiedPrimary.email.toLowerCase(),
+      name: (userJson.name || userJson.login || '').trim().slice(0, 60) || null,
+      avatarUrl: sanitizeAvatarUrl(userJson.avatar_url),
     };
   }
 
@@ -258,6 +317,9 @@ export async function exchangeOAuthCodeForProfile(
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: body.toString(),
     });
+    if (!tokenRes.ok) {
+      throw new Error('Google token exchange failed');
+    }
     const tokenData = (await tokenRes.json()) as { access_token?: string };
     if (!tokenData.access_token) {
       throw new Error('Google token exchange failed');
@@ -266,19 +328,23 @@ export async function exchangeOAuthCodeForProfile(
     const userRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
       headers: { Authorization: `Bearer ${tokenData.access_token}` },
     });
+    if (!userRes.ok) {
+      throw new Error('Failed to fetch Google user profile');
+    }
     const userJson = (await userRes.json()) as {
       email?: string;
+      email_verified?: boolean;
       name?: string;
       picture?: string;
     };
-    if (!userJson.email) {
-      throw new Error('No email available from Google account');
+    if (!userJson.email || userJson.email_verified !== true) {
+      throw new Error('No verified email available from Google account');
     }
 
     return {
       email: userJson.email.toLowerCase(),
-      name: userJson.name ?? null,
-      avatarUrl: userJson.picture ?? null,
+      name: userJson.name ? userJson.name.trim().slice(0, 60) || null : null,
+      avatarUrl: sanitizeAvatarUrl(userJson.picture),
     };
   }
 
@@ -294,6 +360,9 @@ export async function exchangeOAuthCodeForProfile(
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: body.toString(),
   });
+  if (!tokenRes.ok) {
+    throw new Error('Discord token exchange failed');
+  }
   const tokenData = (await tokenRes.json()) as { access_token?: string };
   if (!tokenData.access_token) {
     throw new Error('Discord token exchange failed');
@@ -302,25 +371,29 @@ export async function exchangeOAuthCodeForProfile(
   const userRes = await fetch('https://discord.com/api/users/@me', {
     headers: { Authorization: `Bearer ${tokenData.access_token}` },
   });
+  if (!userRes.ok) {
+    throw new Error('Failed to fetch Discord user profile');
+  }
   const userJson = (await userRes.json()) as {
     id?: string;
     email?: string;
+    verified?: boolean;
     global_name?: string | null;
     username?: string;
     avatar?: string | null;
   };
-  if (!userJson.email) {
-    throw new Error('No email available from Discord account');
+  if (!userJson.email || userJson.verified !== true) {
+    throw new Error('No verified email available from Discord account');
   }
 
-  const avatarUrl =
-    userJson.id && userJson.avatar
-      ? `https://cdn.discordapp.com/avatars/${userJson.id}/${userJson.avatar}.png`
+  const rawAvatarUrl =
+    userJson.id && userJson.avatar && /^[A-Za-z0-9_]+$/.test(userJson.avatar)
+      ? `https://cdn.discordapp.com/avatars/${encodeURIComponent(userJson.id)}/${userJson.avatar}.png`
       : null;
 
   return {
     email: userJson.email.toLowerCase(),
-    name: userJson.global_name || userJson.username || null,
-    avatarUrl,
+    name: (userJson.global_name || userJson.username || '').trim().slice(0, 60) || null,
+    avatarUrl: sanitizeAvatarUrl(rawAvatarUrl),
   };
 }

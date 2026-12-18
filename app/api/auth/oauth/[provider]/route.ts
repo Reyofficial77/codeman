@@ -6,26 +6,28 @@ import {
   getOAuthCredentials,
   isOAuthProvider,
 } from '@/lib/auth';
+import { getTrustedAppOrigin } from '@/lib/session-server';
 
 export async function GET(
   request: NextRequest,
   context: { params: Promise<{ provider: string }> }
 ) {
   const { provider } = await context.params;
+  const origin = getTrustedAppOrigin(request);
+
   if (!isOAuthProvider(provider)) {
-    return NextResponse.redirect(new URL('/login?error=unsupported_provider', request.url));
+    return NextResponse.redirect(`${origin}/login?error=unsupported_provider`);
   }
 
   const creds = getOAuthCredentials(provider);
   if (!creds) {
     return NextResponse.redirect(
-      new URL(`/login?error=oauth_unconfigured&provider=${provider}`, request.url)
+      `${origin}/login?error=oauth_unconfigured&provider=${provider}`
     );
   }
 
   const state = crypto.randomBytes(16).toString('hex');
-  const origin = process.env.APP_URL || request.nextUrl.origin;
-  const redirectUri = `${origin.replace(/\/$/, '')}/api/auth/oauth/${provider}/callback`;
+  const redirectUri = `${origin}/api/auth/oauth/${provider}/callback`;
   const authorizeUrl = getOAuthAuthorizeUrl(provider, creds.clientId, redirectUri, state);
 
   const response = NextResponse.redirect(authorizeUrl);

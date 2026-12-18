@@ -1,7 +1,15 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
+import { safeEqual } from '@/lib/auth';
 import { deletePen, getPenById, toPublicPen, updatePen } from '@/lib/db';
-import { getServerSession } from '@/lib/session-server';
+import { checkRateLimit } from '@/lib/rate-limit';
+import {
+  getClientIp,
+  getServerSession,
+  isBodyWithinLimit,
+  isValidPenId,
+  verifySameOrigin,
+} from '@/lib/session-server';
 import { validatePenPayload } from '@/lib/validation';
 
 function canModifyPen(
@@ -9,8 +17,8 @@ function canModifyPen(
   headerOwnerKey: string | null,
   sessionUserId: string | null
 ): boolean {
-  if (headerOwnerKey && headerOwnerKey === pen.ownerKey) return true;
-  if (sessionUserId && pen.userId && sessionUserId === pen.userId) return true;
+  if (headerOwnerKey && safeEqual(headerOwnerKey, pen.ownerKey)) return true;
+  if (sessionUserId && pen.userId && safeEqual(sessionUserId, pen.userId)) return true;
   return false;
 }
 
@@ -19,6 +27,10 @@ export async function GET(
   context: { params: Promise<{ id: string }> }
 ) {
   const { id } = await context.params;
+  if (!isValidPenId(id)) {
+    return NextResponse.json({ error: 'Pen not found.' }, { status: 404 });
+  }
+
   const pen = await getPenById(id);
   if (!pen) {
     return NextResponse.json({ error: 'Pen not found.' }, { status: 404 });
@@ -29,17 +41,47 @@ export async function GET(
   const isOwner = canModifyPen(pen, ownerKey, session?.sub ?? null);
 
   if (pen.visibility === 'private' && !isOwner) {
-    return NextResponse.json({ error: 'Private pen.' }, { status: 403 });
+    return NextResponse.json(
+      { error: 'Private pen.' },
+      { status: 403, headers: { 'Cache-Control': 'no-store' } }
+    );
   }
 
-  return NextResponse.json({ pen: toPublicPen(pen) });
+  return NextResponse.json(
+    { pen: toPublicPen(pen) },
+    {
+      headers: {
+        'Cache-Control': pen.visibility === 'public' ? 'public, max-age=30' : 'private, no-store',
+      },
+    }
+  );
 }
 
 export async function PUT(
   request: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
+  if (!verifySameOrigin(request)) {
+    return NextResponse.json({ error: 'Cross-origin request blocked.' }, { status: 403 });
+  }
+  if (!isBodyWithinLimit(request, 2_500_000)) {
+    return NextResponse.json({ error: 'Request payload too large.' }, { status: 413 });
+  }
+
   const { id } = await context.params;
+  if (!isValidPenId(id)) {
+    return NextResponse.json({ error: 'Pen not found.' }, { status: 404 });
+  }
+
+  const ip = getClientIp(request);
+  const rate = checkRateLimit(`mutate:${ip}`, 120, 15 * 60 * 1000);
+  if (!rate.allowed) {
+    return NextResponse.json(
+      { error: 'Too many update requests. Please wait a moment.' },
+      { status: 429, headers: { 'Retry-After': String(Math.ceil(rate.resetAfterMs / 1000)) } }
+    );
+  }
+
   const pen = await getPenById(id);
   if (!pen) {
     return NextResponse.json({ error: 'Pen not found.' }, { status: 404 });
@@ -79,14 +121,34 @@ export async function PUT(
     return NextResponse.json({ error: 'Pen not found.' }, { status: 404 });
   }
 
-  return NextResponse.json({ pen: toPublicPen(updated) });
+  return NextResponse.json(
+    { pen: toPublicPen(updated) },
+    { headers: { 'Cache-Control': 'no-store' } }
+  );
 }
 
 export async function DELETE(
   request: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
+  if (!verifySameOrigin(request)) {
+    return NextResponse.json({ error: 'Cross-origin request blocked.' }, { status: 403 });
+  }
+
   const { id } = await context.params;
+  if (!isValidPenId(id)) {
+    return NextResponse.json({ error: 'Pen not found.' }, { status: 404 });
+  }
+
+  const ip = getClientIp(request);
+  const rate = checkRateLimit(`mutate:${ip}`, 120, 15 * 60 * 1000);
+  if (!rate.allowed) {
+    return NextResponse.json(
+      { error: 'Too many requests. Please wait a moment.' },
+      { status: 429, headers: { 'Retry-After': String(Math.ceil(rate.resetAfterMs / 1000)) } }
+    );
+  }
+
   const pen = await getPenById(id);
   if (!pen) {
     return NextResponse.json({ error: 'Pen not found.' }, { status: 404 });
@@ -99,5 +161,5 @@ export async function DELETE(
   }
 
   await deletePen(id);
-  return NextResponse.json({ deleted: true, id });
+  return NextResponse.json({ deleted: true, id }, { headers: { 'Cache-Control': 'no-store' } });
 }
