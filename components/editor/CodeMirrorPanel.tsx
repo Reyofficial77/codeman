@@ -32,6 +32,7 @@ import {
   expandCssAtCursor,
   expandHtmlAtCursor,
   getCssCompletions,
+  getDocumentWordCompletions,
   getHtmlCompletions,
   type MarkupSuggestion,
 } from '@/lib/emmet';
@@ -83,15 +84,55 @@ function toCodeMirrorCompletions(items: MarkupSuggestion[]): Completion[] {
 function htmlMarkupCompletionSource(context: CompletionContext): CompletionResult | null {
   const line = context.state.doc.lineAt(context.pos);
   const col = context.pos - line.from;
-  const result = getHtmlCompletions(line.text, col, line.from);
-  if (result) {
+  const htmlResult = getHtmlCompletions(line.text, col, line.from);
+  const docText = context.state.doc.toString();
+
+  if (htmlResult) {
+    if (!htmlResult.filter) {
+      return {
+        from: htmlResult.from,
+        filter: false,
+        options: toCodeMirrorCompletions(htmlResult.options),
+      };
+    }
+
+    const excludeSet = new Set(
+      htmlResult.options.map((item) => item.label.replace(/[<>]/g, '').toLowerCase())
+    );
+    const wordResult = getDocumentWordCompletions(docText, context.pos, excludeSet);
+    const merged =
+      wordResult && wordResult.from === htmlResult.from
+        ? [...htmlResult.options, ...wordResult.options]
+        : htmlResult.options;
+
     return {
-      from: result.from,
-      filter: result.filter,
-      options: toCodeMirrorCompletions(result.options),
+      from: htmlResult.from,
+      filter: true,
+      options: toCodeMirrorCompletions(merged),
     };
   }
-  return htmlCompletionSource(context);
+
+  const builtIn = htmlCompletionSource(context);
+  if (builtIn) return builtIn;
+
+  const wordResult = getDocumentWordCompletions(docText, context.pos);
+  if (!wordResult) return null;
+  return {
+    from: wordResult.from,
+    filter: wordResult.filter,
+    options: toCodeMirrorCompletions(wordResult.options),
+  };
+}
+
+function documentWordCompletionSource(context: CompletionContext): CompletionResult | null {
+  const docText = context.state.doc.toString();
+  const wordResult = getDocumentWordCompletions(docText, context.pos);
+  if (!wordResult) return null;
+  return {
+    from: wordResult.from,
+    filter: wordResult.filter,
+    options: toCodeMirrorCompletions(wordResult.options),
+  };
 }
 
 function cssEmmetCompletionSource(context: CompletionContext): CompletionResult | null {
@@ -167,8 +208,12 @@ export function CodeMirrorPanel({
       panelKey === 'html'
         ? htmlLang()
         : panelKey === 'css'
-          ? [cssLang(), cssLanguage.data.of({ autocomplete: cssEmmetCompletionSource })]
-          : jsLang();
+          ? [
+              cssLang(),
+              cssLanguage.data.of({ autocomplete: cssEmmetCompletionSource }),
+              EditorState.languageData.of(() => [{ autocomplete: documentWordCompletionSource }]),
+            ]
+          : [jsLang(), EditorState.languageData.of(() => [{ autocomplete: documentWordCompletionSource }])];
 
     const completionExt =
       panelKey === 'html'
@@ -205,23 +250,24 @@ export function CodeMirrorPanel({
             {
               key: 'Tab',
               run: (view) => {
-                if (panelKey !== 'html' && panelKey !== 'css') return false;
                 const sel = view.state.selection.main;
                 if (!sel.empty) return false;
-                const line = view.state.doc.lineAt(sel.head);
-                const col = sel.head - line.from;
-                const exp =
-                  panelKey === 'html'
-                    ? expandHtmlAtCursor(line.text, col, line.from)
-                    : expandCssAtCursor(line.text, col, line.from);
-                if (exp) {
-                  closeCompletion(view);
-                  view.dispatch({
-                    changes: { from: exp.from, to: exp.to, insert: exp.text },
-                    selection: { anchor: exp.from + exp.cursorOffset },
-                    scrollIntoView: true,
-                  });
-                  return true;
+                if (panelKey === 'html' || panelKey === 'css') {
+                  const line = view.state.doc.lineAt(sel.head);
+                  const col = sel.head - line.from;
+                  const exp =
+                    panelKey === 'html'
+                      ? expandHtmlAtCursor(line.text, col, line.from)
+                      : expandCssAtCursor(line.text, col, line.from);
+                  if (exp) {
+                    closeCompletion(view);
+                    view.dispatch({
+                      changes: { from: exp.from, to: exp.to, insert: exp.text },
+                      selection: { anchor: exp.from + exp.cursorOffset },
+                      scrollIntoView: true,
+                    });
+                    return true;
+                  }
                 }
                 if (completionStatus(view.state) === 'active') {
                   return acceptCompletion(view);

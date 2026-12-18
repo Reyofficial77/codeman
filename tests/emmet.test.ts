@@ -3,6 +3,7 @@ import {
   expandCssAtCursor,
   expandHtmlAtCursor,
   getCssCompletions,
+  getDocumentWordCompletions,
   getHtmlCompletions,
 } from '@/lib/emmet';
 
@@ -143,5 +144,24 @@ describe('emmet', () => {
       label: 'df',
       insertText: 'display: flex;',
     });
+  });
+
+  it('suggests previously typed words in the document such as Hello', () => {
+    const doc = '<h1>Hello</h1>\n<p>Hel';
+    const res = getDocumentWordCompletions(doc, doc.length);
+    expect(res?.from).toBe(doc.length - 3);
+    expect(res?.options[0]).toMatchObject({
+      label: 'Hello',
+      insertText: 'Hello',
+      type: 'text',
+    });
+
+    const caseInsensitive = '<h1>Hello</h1>\n<p>hel';
+    expect(
+      getDocumentWordCompletions(caseInsensitive, caseInsensitive.length)?.options[0]?.label
+    ).toBe('Hello');
+
+    const alreadyComplete = '<h1>Hello</h1>\n<p>Hello';
+    expect(getDocumentWordCompletions(alreadyComplete, alreadyComplete.length)).toBeNull();
   });
 });

@@ -13,7 +13,7 @@ export interface MarkupSuggestion {
   insertText: string;
   cursorOffset: number;
   boost: number;
-  type: 'keyword' | 'snippet';
+  type: 'keyword' | 'snippet' | 'text';
   isEmmetSnippet?: boolean;
 }
 
@@ -1058,6 +1058,69 @@ export function getCssCompletions(
       boost: 40,
       type: 'snippet',
     });
+  }
+
+  return options.length > 0 ? { from, filter: true, options } : null;
+}
+
+const WORD_SCAN_WINDOW = 200_000;
+const MAX_WORD_SUGGESTIONS = 50;
+
+export function getDocumentWordCompletions(
+  docText: string,
+  cursorPos: number,
+  excludeLowercase?: ReadonlySet<string>
+): MarkupCompletionList | null {
+  if (cursorPos <= 0 || cursorPos > docText.length) return null;
+  const lineStart = docText.lastIndexOf('\n', cursorPos - 1) + 1;
+  const beforeOnLine = docText.slice(lineStart, cursorPos);
+  const prefixMatch = /([A-Za-z_$][A-Za-z0-9_$-]*)$/.exec(beforeOnLine);
+  if (!prefixMatch) return null;
+
+  const prefix = prefixMatch[1];
+  const from = cursorPos - prefix.length;
+  const charBeforeToken = from > 0 ? docText[from - 1] : '';
+  if (charBeforeToken === '<' || charBeforeToken === '/') {
+    return null;
+  }
+
+  const prefixLower = prefix.toLowerCase();
+  const scanStart = Math.max(0, cursorPos - WORD_SCAN_WINDOW / 2);
+  const scanEnd = Math.min(docText.length, scanStart + WORD_SCAN_WINDOW);
+  const slice = docText.slice(scanStart, scanEnd);
+
+  const seen = new Set<string>();
+  const options: MarkupSuggestion[] = [];
+  const wordRe = /[A-Za-z_$][A-Za-z0-9_$-]{1,64}/g;
+
+  let m: RegExpExecArray | null;
+  while ((m = wordRe.exec(slice)) !== null) {
+    const word = m[0];
+    const absStart = scanStart + m.index;
+    const absEnd = absStart + word.length;
+
+    // Skip the token currently being typed at the cursor.
+    if (absStart <= from && absEnd >= cursorPos) continue;
+    if (word === prefix) continue;
+    if (!word.toLowerCase().startsWith(prefixLower)) continue;
+    if (excludeLowercase && word === word.toLowerCase() && excludeLowercase.has(word)) {
+      continue;
+    }
+    if (seen.has(word)) continue;
+
+    seen.add(word);
+    options.push({
+      label: word,
+      detail: 'word',
+      from,
+      to: cursorPos,
+      insertText: word,
+      cursorOffset: word.length,
+      boost: word.startsWith(prefix) ? 15 : 5,
+      type: 'text',
+    });
+
+    if (options.length >= MAX_WORD_SUGGESTIONS) break;
   }
 
   return options.length > 0 ? { from, filter: true, options } : null;
