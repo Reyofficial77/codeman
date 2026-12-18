@@ -93,42 +93,29 @@ export function AuthForm({
   return (
     <div className="space-y-4">
       <div className="space-y-2">
-        <a
-          href="/api/auth/oauth/github"
-          className="ui-transition flex h-11 md:h-10 w-full items-center justify-center gap-2.5 rounded-[6px] px-3 text-[13px] font-medium hover:bg-[var(--bg-surface-3)]"
-          style={{
-            backgroundColor: 'var(--bg-surface-2)',
-            color: 'var(--text-primary)',
-            border: '1px solid var(--border-subtle)',
-          }}
-        >
-          <GitHubIcon />
-          <span>Continue with GitHub</span>
-        </a>
-        <a
-          href="/api/auth/oauth/google"
-          className="ui-transition flex h-11 md:h-10 w-full items-center justify-center gap-2.5 rounded-[6px] px-3 text-[13px] font-medium hover:bg-[var(--bg-surface-3)]"
-          style={{
-            backgroundColor: 'var(--bg-surface-2)',
-            color: 'var(--text-primary)',
-            border: '1px solid var(--border-subtle)',
-          }}
-        >
-          <GoogleIcon />
-          <span>Continue with Google</span>
-        </a>
-        <a
-          href="/api/auth/oauth/discord"
-          className="ui-transition flex h-11 md:h-10 w-full items-center justify-center gap-2.5 rounded-[6px] px-3 text-[13px] font-medium hover:bg-[var(--bg-surface-3)]"
-          style={{
-            backgroundColor: 'var(--bg-surface-2)',
-            color: 'var(--text-primary)',
-            border: '1px solid var(--border-subtle)',
-          }}
-        >
-          <DiscordIcon />
-          <span>Continue with Discord</span>
-        </a>
+        {(
+          [
+            { provider: 'github', label: 'Continue with GitHub', Icon: GitHubIcon },
+            { provider: 'google', label: 'Continue with Google', Icon: GoogleIcon },
+            { provider: 'discord', label: 'Continue with Discord', Icon: DiscordIcon },
+          ] as const
+        ).map(({ provider, label, Icon }) => (
+          <button
+            key={provider}
+            type="button"
+            disabled={submitting}
+            onClick={() => window.location.assign(`/api/auth/oauth/${provider}`)}
+            className="ui-transition flex h-11 md:h-10 w-full items-center justify-center gap-2.5 rounded-[6px] px-3 text-[13px] font-medium hover:bg-[var(--bg-surface-3)] disabled:opacity-45 disabled:cursor-not-allowed"
+            style={{
+              backgroundColor: 'var(--bg-surface-2)',
+              color: 'var(--text-primary)',
+              border: '1px solid var(--border-subtle)',
+            }}
+          >
+            <Icon />
+            <span>{label}</span>
+          </button>
+        ))}
       </div>
 
       <div className="flex items-center gap-3">
