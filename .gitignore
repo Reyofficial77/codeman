@@ -1,0 +1,12 @@
+node_modules/
+.next/
+.claude/
+out/
+build/
+.env
+.env.local
+.env.*.local
+.codeman-data/
+coverage/
+*.tsbuildinfo
+next-env.d.ts

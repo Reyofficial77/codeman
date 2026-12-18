@@ -1,0 +1,37 @@
+import { NextResponse } from 'next/server';
+import { getPenById } from '@/lib/db';
+import { getServerSession } from '@/lib/session-server';
+
+export async function GET(
+  _request: Request,
+  context: { params: Promise<{ id: string; ext: string }> }
+) {
+  const { id, ext } = await context.params;
+  if (ext !== 'html' && ext !== 'css' && ext !== 'js') {
+    return new NextResponse('Unsupported extension.', { status: 404 });
+  }
+
+  const pen = await getPenById(id);
+  if (!pen) {
+    return new NextResponse('Pen not found.', { status: 404 });
+  }
+
+  if (pen.visibility === 'private') {
+    const session = await getServerSession();
+    if (!session || session.sub !== pen.userId) {
+      return new NextResponse('Private pen.', { status: 403 });
+    }
+  }
+
+  const content = pen[ext];
+  return new NextResponse(content, {
+    status: 200,
+    headers: {
+      'Content-Type': 'text/plain; charset=utf-8',
+      'X-Content-Type-Options': 'nosniff',
+      'X-Robots-Tag': 'noindex, nofollow',
+      'X-CodeMan-Notice': 'Raw output - not for production use',
+      'Cache-Control': 'public, max-age=60',
+    },
+  });
+}
