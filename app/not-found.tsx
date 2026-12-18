@@ -24,7 +24,7 @@ export default function NotFound() {
           This pen does not exist, was removed by its author, or is set to private.
         </p>
         <Link
-          href="/"
+          href="/editor"
           className="ui-transition inline-flex h-10 items-center justify-center rounded-[6px] px-4 text-[13px] font-medium"
           style={{
             backgroundColor: 'var(--accent)',

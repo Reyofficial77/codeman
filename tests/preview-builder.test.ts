@@ -36,7 +36,7 @@ describe('preview-builder', () => {
     expect(doc).not.toContain('window.__ran = 1');
   });
 
-  it('includes error relay and dialog blockers in generated document', () => {
+  it('includes error relay and dialog blockers inside head', () => {
     const doc = buildPreviewDocument({
       html: '<div>Test</div>',
       css: '',
@@ -45,5 +45,26 @@ describe('preview-builder', () => {
     expect(doc).toContain('codeman-preview');
     expect(doc).toContain('Blocked alert()');
     expect(doc).toContain('console.log(1);');
+    expect(doc.indexOf('codeman-preview')).toBeLessThan(doc.indexOf('</head>'));
+  });
+
+  it('sanitizes incomplete trailing HTML tags so scripts never leak into body text', () => {
+    const doc = buildPreviewDocument({
+      html: '<nav',
+      css: '',
+      js: 'const x = 1;',
+    });
+    const bodyMatch = /<body>([\s\S]*?)<\/body>/.exec(doc);
+    expect(bodyMatch?.[1] ?? '').not.toContain('<nav');
+    expect(bodyMatch?.[1] ?? '').not.toContain('codeman-preview');
+    expect(doc).toContain('<script>\nvar __cmLoopStart');
+
+    const partialAttr = buildPreviewDocument({
+      html: '<h1>Hello</h1><div class="a',
+      css: '',
+      js: '',
+    });
+    expect(partialAttr).toContain('<h1>Hello</h1>');
+    expect(partialAttr).not.toContain('<div class="a');
   });
 });

@@ -99,10 +99,21 @@ function neutralizeLocationReload(js: string): string {
   return out;
 }
 
+export function sanitizeIncompleteHtmlTail(html: string): string {
+  let out = html;
+  const lastCommentOpen = out.lastIndexOf('<!--');
+  const lastCommentClose = out.lastIndexOf('-->');
+  if (lastCommentOpen > lastCommentClose) {
+    out += '-->';
+  }
+  out = out.replace(/<[^>]*$/, '');
+  return out;
+}
+
 export function stripUnsafeEditorPatterns(html: string, js: string): StrippedCode {
-  const cleanHtml = html
-    .replace(META_REFRESH_RE, '')
-    .replace(AUTOFOCUS_ATTR_RE, '$1');
+  const cleanHtml = sanitizeIncompleteHtmlTail(
+    html.replace(META_REFRESH_RE, '').replace(AUTOFOCUS_ATTR_RE, '$1')
+  );
   const cleanJs = neutralizeLocationReload(js);
   return { html: cleanHtml, js: cleanJs };
 }
@@ -226,10 +237,10 @@ export function buildPreviewDocument({
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>${safeCss}</style>
+${prelude}
 </head>
 <body>
-${cleanHtml}
-${prelude}${userScript}
+${cleanHtml}${userScript}
 </body>
 </html>`;
 }

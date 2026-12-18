@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect } from 'react';
-import { X } from 'lucide-react';
+import { RotateCw, X } from 'lucide-react';
 import type { RuntimeErrorItem } from '@/lib/types';
 
 interface PreviewPaneProps {
@@ -9,6 +9,9 @@ interface PreviewPaneProps {
   errors: RuntimeErrorItem[];
   onRuntimeError: (error: { message: string; line: number }) => void;
   onDismissErrors: () => void;
+  onRefresh: () => void;
+  autoUpdate: boolean;
+  disableJs: boolean;
 }
 
 export function PreviewPane({
@@ -16,6 +19,9 @@ export function PreviewPane({
   errors,
   onRuntimeError,
   onDismissErrors,
+  onRefresh,
+  autoUpdate,
+  disableJs,
 }: PreviewPaneProps) {
   useEffect(() => {
     function handleMessage(event: MessageEvent) {
@@ -49,6 +55,54 @@ export function PreviewPane({
         border: '1px solid var(--border-subtle)',
       }}
     >
+      <div
+        className="hidden md:flex h-10 shrink-0 items-center justify-between gap-2 px-3 select-none"
+        style={{
+          backgroundColor: 'var(--bg-surface-2)',
+          borderBottom: '1px solid var(--border-subtle)',
+        }}
+      >
+        <div className="flex items-center gap-2">
+          <span
+            className="text-[12px] font-medium tracking-[0.02em]"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            Preview
+          </span>
+          <span
+            className="rounded-[4px] px-1.5 py-0.5 text-[11px] font-medium"
+            style={{
+              backgroundColor: 'var(--bg-surface-3)',
+              color: 'var(--text-muted)',
+            }}
+          >
+            {autoUpdate ? 'Auto' : 'Manual'}
+          </span>
+          {disableJs && (
+            <span
+              className="rounded-[4px] px-1.5 py-0.5 text-[11px] font-medium"
+              style={{
+                color: 'var(--status-warning)',
+                border: '1px solid var(--status-warning)',
+              }}
+            >
+              JS Off
+            </span>
+          )}
+        </div>
+
+        <button
+          type="button"
+          onClick={onRefresh}
+          title="Rebuild preview (Ctrl+Enter)"
+          aria-label="Rebuild preview"
+          className="ui-transition inline-flex h-7 w-7 items-center justify-center rounded-[4px] hover:bg-[var(--bg-surface-3)]"
+          style={{ color: 'var(--text-secondary)' }}
+        >
+          <RotateCw width={14} height={14} />
+        </button>
+      </div>
+
       <div className="relative flex-1 min-h-0" style={{ backgroundColor: 'var(--preview-bg)' }}>
         <iframe
           title="Live preview"

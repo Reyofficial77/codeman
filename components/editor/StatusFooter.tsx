@@ -58,6 +58,7 @@ export function StatusFooter({
           </span>
         )}
 
+        <span className="hidden lg:inline">Alt+1/2/3 Tabs</span>
         <span className="hidden md:inline">Ctrl+S Save</span>
         <span className="hidden md:inline">Ctrl+Enter Run</span>
       </div>

@@ -80,7 +80,7 @@ export function DashboardClient({ user, initialPens }: DashboardClientProps) {
 
         <div className="flex items-center gap-2">
           <Link
-            href="/"
+            href="/editor"
             className="ui-transition inline-flex h-9 items-center gap-1.5 rounded-[6px] px-3 text-[13px] font-medium"
             style={{
               backgroundColor: 'var(--accent)',
@@ -134,7 +134,7 @@ export function DashboardClient({ user, initialPens }: DashboardClientProps) {
               Create a new pen in the editor and save it to manage it here.
             </p>
             <Link
-              href="/"
+              href="/editor"
               className="ui-transition mt-5 inline-flex h-10 items-center justify-center rounded-[6px] px-4 text-[13px] font-medium"
               style={{
                 backgroundColor: 'var(--accent)',

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertCircle, Eye, Maximize2, Minimize2, Sparkles } from 'lucide-react';
 import { buildPreviewDocument } from '@/lib/preview-builder';
 import { DEFAULT_SETTINGS } from '@/lib/defaults';
 import type {
@@ -14,7 +15,8 @@ import type {
 } from '@/lib/types';
 import { MAX_TOTAL_CHARS, clampFontSize } from '@/lib/validation';
 import { AuthModal } from '../auth/AuthModal';
-import { CodeMirrorPanel } from './CodeMirrorPanel';
+import { LanguageIcon } from '../ui/LanguageIcons';
+import { CodeMirrorPanel, formatCode } from './CodeMirrorPanel';
 import { LimitDialog } from './LimitDialog';
 import { PreviewPane } from './PreviewPane';
 import { SettingsPopover } from './SettingsPopover';
@@ -27,6 +29,12 @@ const SETTINGS_KEY = 'codeman:settings';
 const OWNER_KEYS_STORAGE = 'codeman:ownerKeys';
 const SPLIT_RATIO_STORAGE = 'codeman:splitRatio';
 
+const PANEL_TABS: ReadonlyArray<{ key: PanelKey; label: string }> = [
+  { key: 'html', label: 'HTML' },
+  { key: 'css', label: 'CSS' },
+  { key: 'js', label: 'JS' },
+];
+
 interface WorkspaceShellProps {
   initialPenId?: string | null;
   initialTitle?: string;
@@ -37,6 +45,7 @@ interface WorkspaceShellProps {
   initialOwnerUserId?: string | null;
   initialLayout: LayoutPreset;
   initialEditors: VisibleEditors;
+  initialTab?: PanelKey;
 }
 
 function readOwnerKeys(): Record<string, string> {
@@ -58,6 +67,14 @@ function saveOwnerKey(penId: string, ownerKey: string): void {
   }
 }
 
+function resolveDefaultCodeTab(editors: VisibleEditors, explicitTab?: PanelKey): PanelKey {
+  if (explicitTab) return explicitTab;
+  if (editors.html) return 'html';
+  if (editors.css) return 'css';
+  if (editors.js) return 'js';
+  return 'html';
+}
+
 export function WorkspaceShell({
   initialPenId = null,
   initialTitle = 'Untitled',
@@ -68,7 +85,10 @@ export function WorkspaceShell({
   initialOwnerUserId = null,
   initialLayout,
   initialEditors,
+  initialTab,
 }: WorkspaceShellProps) {
+  const defaultCodeTab = resolveDefaultCodeTab(initialEditors, initialTab);
+
   const [penId, setPenId] = useState<string | null>(initialPenId);
   const [title, setTitle] = useState<string>(initialTitle);
   const [html, setHtml] = useState<string>(initialHtml);
@@ -77,15 +97,17 @@ export function WorkspaceShell({
   const [user, setUser] = useState<PublicUser | null>(initialUser);
   const [ownerUserId, setOwnerUserId] = useState<string | null>(initialOwnerUserId);
   const [layout, setLayout] = useState<LayoutPreset>(initialLayout);
-  const [visibleEditors, setVisibleEditors] = useState<VisibleEditors>(initialEditors);
   const [settings, setSettings] = useState<EditorSettings>(DEFAULT_SETTINGS);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
 
-  const [focusedPanel, setFocusedPanel] = useState<PanelKey>('html');
-  const [fullscreenPanel, setFullscreenPanel] = useState<PanelKey | null>(null);
-  const [mobileTab, setMobileTab] = useState<MobileTab>('html');
+  const [activeCodeTab, setActiveCodeTab] = useState<PanelKey>(defaultCodeTab);
+  const [mobileTab, setMobileTab] = useState<MobileTab>(defaultCodeTab);
+  const [editorFullscreen, setEditorFullscreen] = useState(false);
   const [splitRatio, setSplitRatio] = useState<number>(50);
   const [draggingSplit, setDraggingSplit] = useState(false);
+
+  const [formatting, setFormatting] = useState(false);
+  const [errorPopoverOpen, setErrorPopoverOpen] = useState(false);
 
   const [saveStatus, setSaveStatus] = useState<SaveStatus>(initialPenId ? 'saved' : 'unsaved');
   const [bannerError, setBannerError] = useState<{
@@ -118,7 +140,16 @@ export function WorkspaceShell({
   const htmlSyntaxError = useMemo(() => checkSyntax('html', html), [html]);
   const cssSyntaxError = useMemo(() => checkSyntax('css', css), [css]);
   const jsSyntaxError = useMemo(() => checkSyntax('js', js), [js]);
+  const syntaxErrorsByPanel = useMemo(
+    () => ({
+      html: htmlSyntaxError,
+      css: cssSyntaxError,
+      js: jsSyntaxError,
+    }),
+    [htmlSyntaxError, cssSyntaxError, jsSyntaxError]
+  );
   const hasSyntaxError = Boolean(htmlSyntaxError || cssSyntaxError || jsSyntaxError);
+  const activeSyntaxError = syntaxErrorsByPanel[activeCodeTab];
 
   const totalChars = html.length + css.length + js.length;
   const overLimit = totalChars > MAX_TOTAL_CHARS;
@@ -176,6 +207,12 @@ export function WorkspaceShell({
     });
   }, []);
 
+  const selectCodeTab = useCallback((tab: PanelKey) => {
+    setActiveCodeTab(tab);
+    setMobileTab(tab);
+    setErrorPopoverOpen(false);
+  }, []);
+
   const rebuildPreview = useCallback(
     (force = false) => {
       if (!force && hasSyntaxError) {
@@ -197,7 +234,6 @@ export function WorkspaceShell({
     [html, css, js, settings.disableJs, hasSyntaxError]
   );
 
-  // Debounced auto-preview (800 ms).
   useEffect(() => {
     if (!hasHydratedCodeChangeRef.current) {
       hasHydratedCodeChangeRef.current = true;
@@ -214,22 +250,20 @@ export function WorkspaceShell({
     return () => clearTimeout(timer);
   }, [html, css, js, settings.autoUpdate, settings.disableJs, hasSyntaxError, rebuildPreview]);
 
-  // Rebuild immediately when disableJs toggles even on manual mode.
   useEffect(() => {
     if (!settingsLoaded) return;
     rebuildPreview(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings.disableJs]);
 
-  // ESC closes fullscreen panel.
   useEffect(() => {
-    if (!fullscreenPanel) return;
+    if (!editorFullscreen) return;
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape') setFullscreenPanel(null);
+      if (event.key === 'Escape') setEditorFullscreen(false);
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [fullscreenPanel]);
+  }, [editorFullscreen]);
 
   const performSave = useCallback(
     async (forceCreateNew = false) => {
@@ -334,7 +368,6 @@ export function WorkspaceShell({
     [overLimit, penId, localOwnerKeys, user, ownerUserId, title, html, css, js]
   );
 
-  // Auto-save after 2 seconds when the pen already has an ownerKey or logged-in owner.
   useEffect(() => {
     if (!hasMountedAutoSaveRef.current) {
       hasMountedAutoSaveRef.current = true;
@@ -352,9 +385,27 @@ export function WorkspaceShell({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [html, css, js, title]);
 
-  // Global keyboard shortcuts (Ctrl/Cmd+S, Ctrl/Cmd+Enter).
+  // Global keyboard shortcuts (Ctrl/Cmd+S, Ctrl/Cmd+Enter, Alt+1/2/3).
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
+      if (event.altKey && !event.ctrlKey && !event.metaKey) {
+        if (event.key === '1') {
+          event.preventDefault();
+          selectCodeTab('html');
+          return;
+        }
+        if (event.key === '2') {
+          event.preventDefault();
+          selectCodeTab('css');
+          return;
+        }
+        if (event.key === '3') {
+          event.preventDefault();
+          selectCodeTab('js');
+          return;
+        }
+      }
+
       const mod = event.ctrlKey || event.metaKey;
       if (!mod) return;
       if (event.key.toLowerCase() === 's') {
@@ -367,7 +418,7 @@ export function WorkspaceShell({
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [performSave, rebuildPreview]);
+  }, [performSave, rebuildPreview, selectCodeTab]);
 
   // Drag resizer logic.
   useEffect(() => {
@@ -402,6 +453,27 @@ export function WorkspaceShell({
       window.removeEventListener('pointerup', onPointerUp);
     };
   }, [draggingSplit, layout, splitRatio]);
+
+  async function handleFormatActiveTab() {
+    if (formatting) return;
+    const label = activeCodeTab.toUpperCase();
+    const current = activeCodeTab === 'html' ? html : activeCodeTab === 'css' ? css : js;
+    setFormatting(true);
+    setActivity(`Formatting ${label}...`);
+    try {
+      const formatted = await formatCode(activeCodeTab, current);
+      if (formatted !== current) {
+        if (activeCodeTab === 'html') setHtml(formatted);
+        else if (activeCodeTab === 'css') setCss(formatted);
+        else setJs(formatted);
+      }
+      setActivity(`Formatted ${label}`);
+    } catch {
+      setActivity(`Unable to format ${label}`);
+    } finally {
+      setFormatting(false);
+    }
+  }
 
   async function handleClaimAnonymousPens() {
     const keys = readOwnerKeys();
@@ -438,6 +510,14 @@ export function WorkspaceShell({
       { id: `${Date.now()}-${Math.random()}`, message: err.message, line: err.line },
     ]);
   }, []);
+
+  function handleTabKeyDown(event: React.KeyboardEvent, index: number) {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    const delta = event.key === 'ArrowRight' ? 1 : -1;
+    const nextIdx = (index + delta + PANEL_TABS.length) % PANEL_TABS.length;
+    selectCodeTab(PANEL_TABS[nextIdx].key);
+  }
 
   const isTopLayout = layout === 'top';
   const isRightLayout = layout === 'right';
@@ -541,7 +621,7 @@ export function WorkspaceShell({
         </div>
       )}
 
-      {/* Mobile segmented tabs (<= 768px) */}
+      {/* Mobile top switcher (<= 768px) */}
       <nav
         aria-label="Workspace panels"
         className="grid h-11 shrink-0 grid-cols-4 md:hidden"
@@ -550,32 +630,48 @@ export function WorkspaceShell({
           borderBottom: '1px solid var(--border-subtle)',
         }}
       >
-        {(
-          [
-            { key: 'html', label: 'HTML' },
-            { key: 'css', label: 'CSS' },
-            { key: 'js', label: 'JS' },
-            { key: 'result', label: 'Result' },
-          ] as const
-        ).map(({ key, label }) => {
+        {PANEL_TABS.map(({ key, label }) => {
           const active = mobileTab === key;
+          const hasErr = Boolean(syntaxErrorsByPanel[key]);
           return (
             <button
               key={key}
               type="button"
-              onClick={() => setMobileTab(key)}
+              onClick={() => selectCodeTab(key)}
               aria-pressed={active}
-              className="ui-transition h-full text-[13px] font-medium"
+              className="ui-transition flex h-full items-center justify-center gap-1.5 text-[12px] font-medium"
               style={{
                 backgroundColor: active ? 'var(--accent-subtle)' : 'transparent',
-                color: active ? 'var(--accent-text)' : 'var(--text-secondary)',
+                color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
                 borderBottom: active ? '2px solid var(--accent)' : '2px solid transparent',
               }}
             >
-              {label}
+              <LanguageIcon panel={key} size={15} />
+              <span>{label}</span>
+              {hasErr && (
+                <span
+                  aria-label="Syntax error"
+                  className="inline-block h-1.5 w-1.5 rounded-full"
+                  style={{ backgroundColor: 'var(--status-error)' }}
+                />
+              )}
             </button>
           );
         })}
+        <button
+          type="button"
+          onClick={() => setMobileTab('result')}
+          aria-pressed={mobileTab === 'result'}
+          className="ui-transition flex h-full items-center justify-center gap-1.5 text-[12px] font-medium"
+          style={{
+            backgroundColor: mobileTab === 'result' ? 'var(--accent-subtle)' : 'transparent',
+            color: mobileTab === 'result' ? 'var(--text-primary)' : 'var(--text-secondary)',
+            borderBottom: mobileTab === 'result' ? '2px solid var(--accent)' : '2px solid transparent',
+          }}
+        >
+          <Eye width={15} height={15} aria-hidden="true" />
+          <span>Result</span>
+        </button>
       </nav>
 
       <main
@@ -584,118 +680,168 @@ export function WorkspaceShell({
           isTopLayout ? 'flex-col' : 'flex-col md:flex-row'
         }`}
       >
-        {/* Editors Container */}
-        <div
+        {/* Single Tabbed Editor Pane */}
+        <section
+          aria-label="Code editor"
           style={{
-            flexBasis: fullscreenPanel
-              ? '100%'
-              : `${splitRatio}%`,
+            flexBasis: editorFullscreen ? '100%' : `${splitRatio}%`,
+            backgroundColor: 'var(--bg-surface-1)',
+            border: '1px solid var(--border-subtle)',
           }}
           className={`${editorOrderClass} ${
-            mobileTab === 'result' && !fullscreenPanel ? 'hidden md:flex' : 'flex'
-          } min-h-0 min-w-0 shrink-0 flex-1 md:flex-initial ${
-            isTopLayout ? 'flex-col md:flex-row' : 'flex-col'
-          }`}
+            mobileTab === 'result' && !editorFullscreen ? 'hidden md:flex' : 'flex'
+          } min-h-0 min-w-0 shrink-0 flex-1 md:flex-initial flex-col overflow-hidden`}
         >
+          {/* Unified Tab Bar with Language Logos on Left */}
           <div
-            className={`${
-              fullscreenPanel && fullscreenPanel !== 'html' ? 'hidden' : 'flex'
-            } ${
-              !fullscreenPanel && mobileTab !== 'html' ? 'hidden md:flex' : 'flex'
-            } min-h-0 min-w-0 ${
-              visibleEditors.html || fullscreenPanel === 'html' ? 'flex-1' : 'md:flex-none'
-            }`}
+            className="flex h-10 shrink-0 items-center justify-between gap-2 select-none"
+            style={{
+              backgroundColor: 'var(--bg-surface-2)',
+              borderBottom: '1px solid var(--border-subtle)',
+            }}
           >
-            <CodeMirrorPanel
-              panelKey="html"
-              label="HTML"
-              value={html}
-              onChange={setHtml}
-              theme={settings.theme}
-              wordWrap={settings.wordWrap}
-              fontSize={settings.fontSize}
-              isFocused={focusedPanel === 'html'}
-              onFocusPanel={() => setFocusedPanel('html')}
-              isFullscreen={fullscreenPanel === 'html'}
-              onToggleFullscreen={() =>
-                setFullscreenPanel((prev) => (prev === 'html' ? null : 'html'))
-              }
-              isCollapsed={!visibleEditors.html && fullscreenPanel !== 'html'}
-              onExpandCollapsed={() => setVisibleEditors((prev) => ({ ...prev, html: true }))}
-              syntaxError={htmlSyntaxError}
-              onActivity={setActivity}
-              onSaveShortcut={() => void performSave(false)}
-              onRunShortcut={() => rebuildPreview(true)}
-            />
+            <div
+              role="tablist"
+              aria-label="Code language tabs"
+              className="hidden md:flex h-full items-stretch"
+            >
+              {PANEL_TABS.map(({ key, label }, index) => {
+                const active = activeCodeTab === key;
+                const hasErr = Boolean(syntaxErrorsByPanel[key]);
+                return (
+                  <button
+                    key={key}
+                    id={`tab-${key}`}
+                    role="tab"
+                    type="button"
+                    aria-selected={active}
+                    aria-controls={`panel-${key}`}
+                    onClick={() => selectCodeTab(key)}
+                    onKeyDown={(e) => handleTabKeyDown(e, index)}
+                    className="ui-transition inline-flex h-full items-center gap-2 px-3.5 text-[12px] font-medium tracking-[0.02em] hover:bg-[var(--bg-surface-3)]"
+                    style={{
+                      backgroundColor: active ? 'var(--bg-surface-1)' : 'transparent',
+                      color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
+                      borderRight: '1px solid var(--border-subtle)',
+                      borderBottom: active ? '2px solid var(--accent)' : '2px solid transparent',
+                    }}
+                  >
+                    <LanguageIcon panel={key} size={16} />
+                    <span>{label}</span>
+                    {hasErr && (
+                      <span
+                        aria-label={`${label} syntax error`}
+                        className="inline-block h-1.5 w-1.5 rounded-full"
+                        style={{ backgroundColor: 'var(--status-error)' }}
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Mobile context label inside editor header */}
+            <div className="flex md:hidden items-center gap-2 px-3">
+              <LanguageIcon panel={activeCodeTab} size={15} />
+              <span className="text-[12px] font-medium" style={{ color: 'var(--text-primary)' }}>
+                {activeCodeTab.toUpperCase()}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1 px-2">
+              {activeSyntaxError && (
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setErrorPopoverOpen((prev) => !prev)}
+                    aria-label={`${activeCodeTab.toUpperCase()} syntax error details`}
+                    aria-expanded={errorPopoverOpen}
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-[4px] hover:bg-[var(--bg-surface-3)]"
+                    style={{ color: 'var(--status-error)' }}
+                  >
+                    <AlertCircle width={15} height={15} />
+                  </button>
+                  {errorPopoverOpen && (
+                    <div
+                      role="alert"
+                      className="absolute right-0 top-8 z-30 w-72 rounded-[8px] p-3 text-[12px]"
+                      style={{
+                        backgroundColor: 'var(--bg-elevated)',
+                        border: '1px solid var(--status-error)',
+                        boxShadow: 'var(--shadow-level-1)',
+                        color: 'var(--text-primary)',
+                      }}
+                    >
+                      <div className="mb-1 font-medium" style={{ color: 'var(--status-error)' }}>
+                        Syntax Error{activeSyntaxError.line ? ` (Line ${activeSyntaxError.line})` : ''}
+                      </div>
+                      <p className="break-words leading-[1.4]" style={{ color: 'var(--text-secondary)' }}>
+                        {activeSyntaxError.message}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => void handleFormatActiveTab()}
+                disabled={formatting}
+                title={`Format ${activeCodeTab.toUpperCase()} with Prettier`}
+                className="ui-transition inline-flex h-7 items-center gap-1 rounded-[4px] px-2 text-[12px] font-medium hover:bg-[var(--bg-surface-3)] disabled:opacity-45"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                <Sparkles width={13} height={13} aria-hidden="true" />
+                <span>{formatting ? 'Formatting...' : 'Format'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setEditorFullscreen((prev) => !prev)}
+                title={editorFullscreen ? 'Exit Fullscreen (Esc)' : 'Fullscreen editor'}
+                aria-label={editorFullscreen ? 'Exit Fullscreen' : 'Fullscreen editor'}
+                className="ui-transition inline-flex h-7 w-7 items-center justify-center rounded-[4px] hover:bg-[var(--bg-surface-3)]"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                {editorFullscreen ? <Minimize2 width={14} height={14} /> : <Maximize2 width={14} height={14} />}
+              </button>
+            </div>
           </div>
 
-          <div
-            className={`${
-              fullscreenPanel && fullscreenPanel !== 'css' ? 'hidden' : 'flex'
-            } ${
-              !fullscreenPanel && mobileTab !== 'css' ? 'hidden md:flex' : 'flex'
-            } min-h-0 min-w-0 ${
-              visibleEditors.css || fullscreenPanel === 'css' ? 'flex-1' : 'md:flex-none'
-            }`}
-          >
-            <CodeMirrorPanel
-              panelKey="css"
-              label="CSS"
-              value={css}
-              onChange={setCss}
-              theme={settings.theme}
-              wordWrap={settings.wordWrap}
-              fontSize={settings.fontSize}
-              isFocused={focusedPanel === 'css'}
-              onFocusPanel={() => setFocusedPanel('css')}
-              isFullscreen={fullscreenPanel === 'css'}
-              onToggleFullscreen={() =>
-                setFullscreenPanel((prev) => (prev === 'css' ? null : 'css'))
-              }
-              isCollapsed={!visibleEditors.css && fullscreenPanel !== 'css'}
-              onExpandCollapsed={() => setVisibleEditors((prev) => ({ ...prev, css: true }))}
-              syntaxError={cssSyntaxError}
-              onActivity={setActivity}
-              onSaveShortcut={() => void performSave(false)}
-              onRunShortcut={() => rebuildPreview(true)}
-            />
+          {/* Mounted CodeMirror Instances (never unmounted on tab/layout switch) */}
+          <div className="relative flex min-h-0 flex-1 overflow-hidden">
+            {PANEL_TABS.map(({ key }) => {
+              const isVisible = activeCodeTab === key;
+              const codeValue = key === 'html' ? html : key === 'css' ? css : js;
+              const handleChange = key === 'html' ? setHtml : key === 'css' ? setCss : setJs;
+              return (
+                <div
+                  key={key}
+                  id={`panel-${key}`}
+                  role="tabpanel"
+                  aria-labelledby={`tab-${key}`}
+                  className={`${isVisible ? 'flex' : 'hidden'} min-h-0 min-w-0 flex-1`}
+                >
+                  <CodeMirrorPanel
+                    panelKey={key}
+                    value={codeValue}
+                    onChange={handleChange}
+                    theme={settings.theme}
+                    wordWrap={settings.wordWrap}
+                    fontSize={settings.fontSize}
+                    isVisible={isVisible}
+                    onFocusPanel={() => setActiveCodeTab(key)}
+                    onSaveShortcut={() => void performSave(false)}
+                    onRunShortcut={() => rebuildPreview(true)}
+                  />
+                </div>
+              );
+            })}
           </div>
-
-          <div
-            className={`${
-              fullscreenPanel && fullscreenPanel !== 'js' ? 'hidden' : 'flex'
-            } ${
-              !fullscreenPanel && mobileTab !== 'js' ? 'hidden md:flex' : 'flex'
-            } min-h-0 min-w-0 ${
-              visibleEditors.js || fullscreenPanel === 'js' ? 'flex-1' : 'md:flex-none'
-            }`}
-          >
-            <CodeMirrorPanel
-              panelKey="js"
-              label="JS"
-              value={js}
-              onChange={setJs}
-              theme={settings.theme}
-              wordWrap={settings.wordWrap}
-              fontSize={settings.fontSize}
-              isFocused={focusedPanel === 'js'}
-              onFocusPanel={() => setFocusedPanel('js')}
-              isFullscreen={fullscreenPanel === 'js'}
-              onToggleFullscreen={() =>
-                setFullscreenPanel((prev) => (prev === 'js' ? null : 'js'))
-              }
-              isCollapsed={!visibleEditors.js && fullscreenPanel !== 'js'}
-              onExpandCollapsed={() => setVisibleEditors((prev) => ({ ...prev, js: true }))}
-              syntaxError={jsSyntaxError}
-              onActivity={setActivity}
-              onSaveShortcut={() => void performSave(false)}
-              onRunShortcut={() => rebuildPreview(true)}
-            />
-          </div>
-        </div>
+        </section>
 
         {/* Draggable Resizer */}
-        {!fullscreenPanel && (
+        {!editorFullscreen && (
           <div
             role="separator"
             tabIndex={0}
@@ -732,7 +878,7 @@ export function WorkspaceShell({
         {/* Preview Container */}
         <div
           className={`${previewOrderClass} ${
-            fullscreenPanel ? 'hidden' : mobileTab === 'result' ? 'flex' : 'hidden md:flex'
+            editorFullscreen ? 'hidden' : mobileTab === 'result' ? 'flex' : 'hidden md:flex'
           } min-h-0 min-w-0 flex-1`}
         >
           <PreviewPane
@@ -740,6 +886,9 @@ export function WorkspaceShell({
             errors={runtimeErrors}
             onRuntimeError={handleRuntimeError}
             onDismissErrors={() => setRuntimeErrors([])}
+            onRefresh={() => rebuildPreview(true)}
+            autoUpdate={settings.autoUpdate}
+            disableJs={settings.disableJs}
           />
         </div>
       </main>

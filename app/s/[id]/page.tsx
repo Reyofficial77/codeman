@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation';
 import { toPublicUser } from '@/lib/auth';
 import { getPenById } from '@/lib/db';
 import { getServerSession } from '@/lib/session-server';
+import type { PanelKey } from '@/lib/types';
 import { parseEditorsParam, parseLayoutParam } from '@/lib/validation';
 import { BrandMark } from '@/components/ui/BrandMark';
 import { WorkspaceShell } from '@/components/editor/WorkspaceShell';
@@ -51,7 +52,7 @@ export default async function SavedPenPage({
             This pen is private. Sign in with the owner account to view or edit it.
           </p>
           <Link
-            href="/"
+            href="/editor"
             className="ui-transition inline-flex h-10 items-center justify-center rounded-[6px] px-4 text-[13px] font-medium"
             style={{
               backgroundColor: 'var(--accent)',
@@ -67,6 +68,9 @@ export default async function SavedPenPage({
 
   const initialLayout = parseLayoutParam(query.layout);
   const initialEditors = parseEditorsParam(query.editors);
+  const rawTab = Array.isArray(query.tab) ? query.tab[0] : query.tab;
+  const initialTab: PanelKey | undefined =
+    rawTab === 'html' || rawTab === 'css' || rawTab === 'js' ? rawTab : undefined;
 
   return (
     <WorkspaceShell
@@ -79,6 +83,7 @@ export default async function SavedPenPage({
       initialOwnerUserId={pen.userId}
       initialLayout={initialLayout}
       initialEditors={initialEditors}
+      initialTab={initialTab}
     />
   );
 }

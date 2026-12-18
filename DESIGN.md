@@ -106,23 +106,26 @@
 
 ### Variasi Komposisi Antar-Rute
 
-1. **Workspace Editor (`/` dan `/s/[id]`):**
+1. **Landing Page (`/`):**
+   - Sticky navbar (`56px`), `max-width: 1120px`, wordmark `CodeMan`, tautan section (`Features`, `How It Works`, `Shortcuts`, `FAQ`), toggle Dark/Light mode, `Sign In` / `Your Pens`, dan CTA `Open Editor` (`/editor`).
+   - Hero rata kiri + interactive preview frame yang menampilkan editor 1-sisi bertab (logo bahasa HTML/CSS/JS) dan counter interaktif, diikuti hairline 2x2 matrix fitur, split workflow & safeguards, tabel shortcuts/URL options, FAQ accordion, dan footer.
+2. **Workspace Editor (`/editor` dan `/s/[id]`):**
    - App shell tetap `100dvh`: `<header>` `48px` (`52px` di mobile) + `<main>` `flex-1 min-h-0` + `<footer>` `28px`.
-   - **3 Preset Layout tanpa remount CodeMirror (F4.1 & F4.2, undo history tetap utuh):**
-     - `Left` (default): 3 panel editor vertikal (HTML/CSS/JS) di kiri (50%) | Preview di kanan (50%), dipisah resizer draggable.
-     - `Top`: 3 panel editor horizontal sejajar (HTML | CSS | JS) di atas | Preview di bawah.
-     - `Right` (`?layout=right`): Preview di kiri | 3 panel editor vertikal di kanan.
-   - **Fullscreen per Panel (F1.4):** Mengisi 100% area `<main>`, menampilkan tombol `Exit Fullscreen` dan keluar via `Esc`.
-   - **Query `?editors=1010` (F3.6 & F4.2):** Panel bernilai `0` menutup menjadi strip tab tipis `28px` sehingga bisa dibuka kembali oleh user.
-2. **Embed View (`/embed/[id]`, F3.8):**
+   - **Editor 1-sisi bertab tanpa remount CodeMirror (F4.1 & F4.2, undo history tetap utuh):**
+     - `Left` (default): Editor 1-sisi bertab (`HTML`, `CSS`, `JS`) di kiri (50%) | Preview di kanan (50%), dipisah resizer draggable.
+     - `Top`: Editor 1-sisi bertab di atas | Preview di bawah.
+     - `Right` (`?layout=right`): Preview di kiri | Editor 1-sisi bertab di kanan.
+   - **Fullscreen Editor (F1.4):** Mengisi 100% area `<main>`, tombol `Exit Fullscreen` dan keluar via `Esc`.
+   - **Query `?tab=css` / `?editors=0100` (F3.6 & F4.2):** Membuka tab bahasa awal sesuai query parameter.
+3. **Embed View (`/embed/[id]`, F3.8):**
    - Header minimal `36px` berisi tab panel (`HTML`, `CSS`, `JS`, `Result`) dan tautan `Edit on CodeMan` ke `/s/{id}`. Tanpa toolbar Save/Settings dan tanpa status footer penuh.
-3. **Halaman Status / Error (`/s/[id]` tidak ditemukan, 404):**
-   - Komposisi *single-column* terpusat (`max-width: 480px`), judul `H1`, penjelasan singkat 1-2 kalimat, satu CTA utama `Open New Editor`.
-4. **Halaman & Modal Autentikasi (`/login` dan Auth Modal, F07):**
+4. **Halaman Status / Error (`/s/[id]` tidak ditemukan, 404):**
+   - Komposisi *single-column* terpusat (`max-width: 480px`), judul `H1`, penjelasan singkat 1-2 kalimat, satu CTA utama `Open New Editor` (`/editor`).
+5. **Halaman & Modal Autentikasi (`/login` dan Auth Modal, F07):**
    - Dapat dibuka sebagai modal dari tombol `Sign In` di Top Bar (kode di editor tetap utuh, tanpa reload) atau melalui rute standalone `/login`.
    - Komposisi *single-column* terpusat (`max-width: 400px`), kartu flat `--bg-surface-1` (`--bg-elevated` saat modal) dengan border `1px solid var(--border-subtle)`, padding `24px`, radius `10px`.
    - Urutan vertikal: Wordmark + judul `H2` -> stack 3 tombol OAuth (`GitHub`, `Google`, `Discord`) -> divider tipis `or continue with email` -> form `Email & Password` -> tautan ganti mode (`Sign in` / `Create account`).
-5. **Pewarisan Fase Pasca-MVP (F05-F08):**
+6. **Pewarisan Fase Pasca-MVP (F05-F08):**
    - Console drawer (F05) di bawah preview memakai `--bg-surface-1` + hairline `--border-subtle`.
    - Banner fork 1 baris (F06) memakai `--bg-surface-2` + `--accent-text` link.
    - Dashboard & Explore (F07/F08) memakai skala grid `max-width: 1120px`, kartu flat hairline 1px, tanpa aksen dekoratif tambahan.
@@ -139,10 +142,10 @@
   - Sudah login: tombol avatar ringkas `28px` (hit area `32px` desktop / `44px` mobile, radius penuh `9999px` atau inisial di atas `--bg-surface-3` + border `1px solid var(--border-subtle)`) yang membuka Account Popover (`Your Pens` -> `/dashboard`, `Claim Anonymous Pens` jika ada `ownerKey` lokal, dan `Sign Out`).
 - **Validasi Judul Pen:** > 100 karakter memicu border `--status-error` dan pesan inline `Title must be 100 characters or fewer`.
 
-### 5.2 Panel Editor & Header (`36px` desktop / `44px` mobile)
-- Header `--bg-surface-2`, border bawah `1px solid var(--border-subtle)`.
-- **Panel Fokus:** Garis indikator kiri `2px solid var(--accent)` + teks label `--text-primary` (non-fokus `--text-secondary`).
-- **Kontrol Header Kanan:**
+### 5.2 Editor Tab Bar & Panel (`40px` desktop / `44px` mobile)
+- Tab Bar `--bg-surface-2`, border bawah `1px solid var(--border-subtle)`.
+- **3 Tab Bahasa (`HTML`, `CSS`, `JS`):** Ikon SVG resmi bahasa (`16x16`) di **sebelah kiri nama**, tab aktif berlatar `--bg-surface-1`, garis bawah `2px solid var(--accent)`, dan teks `--text-primary` (non-aktif `--text-secondary`). Dot `--status-error` muncul bila tab memiliki syntax error. Mendukung navigasi panah dan shortcut `Alt+1/2/3`.
+- **Kontrol Kanan Tab Bar:**
   - Ikon syntax error merah (`--status-error`, F1.6) saat parser mendeteksi error; klik membuka popover detail error + baris.
   - Tombol `Format` (Prettier, F1.5): `default` teks `--text-secondary`, `hover` `--bg-surface-3` + `--text-primary`, saat memproses berlabel `Formatting...` dan `disabled`.
   - Tombol `Fullscreen` (F1.4): toggle ikon expand/collapse, shortcut `Esc` saat aktif.
@@ -154,6 +157,7 @@
 - Wajib `role="separator"` dengan `aria-orientation` dan dukungan panah keyboard untuk aksesibilitas.
 
 ### 5.4 Live Preview & Runtime Error Strip (F02)
+- Header Preview sejajar (`40px` desktop, `--bg-surface-2`, border bawah `1px solid var(--border-subtle)`) berisi label `Preview`, badge mode `Auto` / `Manual`, badge `JS Off` (jika aktif), dan tombol refresh (`RotateCw`).
 - Container `<iframe sandbox="allow-scripts" title="Live preview">` berlatar `--preview-bg` (`#FFFFFF`).
 - Saat terjadi runtime error atau pemblokiran `alert`/`confirm`/`prompt`, tampilkan strip di bagian bawah area preview:
   - Latar `--status-error-bg`, border atas `1px solid var(--status-error)`, teks `--status-error`, menampilkan pesan + nomor baris + tombol `Dismiss`.
@@ -162,7 +166,7 @@
 ### 5.5 Status Footer (`28px`, `<footer>`)
 - Latar `--bg-canvas`, border atas `1px solid var(--border-subtle)`, teks `12px` `--text-muted`.
 - **Kiri (`aria-live="polite"`):** Activity indicator (`Ready`, `Formatting...`, `Rebuilding preview...`, `Built at HH:MM:SS`).
-- **Kanan:** Badge `JS Off` (`--status-warning`, klik membuka Settings) jika F4.5 aktif, penghitung total karakter `tabular-nums` (muncul saat >= 750.000 karakter, berubah `--status-error` di 1.000.000), dan hint shortcut (`Ctrl+S Save`, `Ctrl+Enter Run`).
+- **Kanan:** Badge `JS Off` (`--status-warning`, klik membuka Settings) jika F4.5 aktif, penghitung total karakter `tabular-nums` (muncul saat >= 750.000 karakter, berubah `--status-error` di 1.000.000), dan hint shortcut (`Alt+1/2/3 Tabs`, `Ctrl+S Save`, `Ctrl+Enter Run`).
 
 ### 5.6 Settings Popover / Drawer (F4.4, F4.5)
 - Desktop: popover `320px` di bawah tombol `Settings`. Mobile (`<= 768px`): bottom/side drawer penuh.

@@ -51,7 +51,7 @@ export default async function LoginPage({
             <BrandMark />
           </Link>
           <Link
-            href="/"
+            href="/editor"
             className="text-[12px] font-medium hover:underline"
             style={{ color: 'var(--text-secondary)' }}
           >

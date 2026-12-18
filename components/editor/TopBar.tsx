@@ -107,7 +107,7 @@ export function TopBar({
       }}
     >
       <div className="flex min-w-0 items-center gap-2.5">
-        <Link href="/" className="shrink-0 rounded-[4px] py-1">
+        <Link href="/" title="Back to CodeMan Home" className="shrink-0 rounded-[4px] py-1">
           <BrandMark compact={false} />
         </Link>
 
