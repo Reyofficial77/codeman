@@ -19,6 +19,11 @@ export async function GET(
     return NextResponse.redirect(`${origin}/login?error=unsupported_provider`);
   }
 
+  // Ensure the state cookie is set on the exact canonical origin that receives the callback.
+  if (request.nextUrl.origin !== origin) {
+    return NextResponse.redirect(`${origin}/api/auth/oauth/${provider}`);
+  }
+
   const creds = getOAuthCredentials(provider);
   if (!creds) {
     return NextResponse.redirect(

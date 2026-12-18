@@ -10,13 +10,26 @@ export const dynamic = 'force-dynamic';
 function mapAuthError(code: string | undefined, provider: string | undefined): string | null {
   if (!code) return null;
   const label = provider ? provider.charAt(0).toUpperCase() + provider.slice(1) : 'provider';
-  if (code === 'oauth_unconfigured') {
-    return `Sign-in with ${label} is not configured on this server yet. Use email or another provider.`;
+  switch (code) {
+    case 'oauth_unconfigured':
+      return `Sign-in with ${label} is not configured on this server yet. Use email or another provider.`;
+    case 'oauth_state':
+      return `Your ${label} sign-in session expired or crossed domains. Try signing in again.`;
+    case 'oauth_email_unverified':
+      return `Your ${label} account must have a verified email address to sign in.`;
+    case 'oauth_token_failed':
+      return `Could not verify ${label} credentials. Check provider settings and try again.`;
+    case 'oauth_db_unconfigured':
+      return 'Server database is not configured (DATABASE_URL missing).';
+    case 'oauth_db_error':
+      return 'Database error while saving your account. Please try again.';
+    case 'oauth_secret_missing':
+      return 'Server session secret is not configured (AUTH_SECRET missing or too short).';
+    case 'oauth_failed':
+      return `Sign-in with ${label} did not complete. Try again or use email.`;
+    default:
+      return 'Authentication failed. Please try again.';
   }
-  if (code === 'oauth_failed') {
-    return `Sign-in with ${label} did not complete. Try again or use email.`;
-  }
-  return 'Authentication failed. Please try again.';
 }
 
 export default async function LoginPage({

@@ -14,12 +14,64 @@ const DATA_DIR = path.join(process.cwd(), '.codeman-data');
 const STORE_PATH = path.join(DATA_DIR, 'store.json');
 
 let writeQueue: Promise<unknown> = Promise.resolve();
+let schemaPromise: Promise<void> | null = null;
 
 function hasDatabaseUrl(): boolean {
   return Boolean(process.env.DATABASE_URL && process.env.DATABASE_URL.trim().length > 0);
 }
 
+async function ensureSchema(): Promise<void> {
+  if (!hasDatabaseUrl()) {
+    if (process.env.VERCEL === '1') {
+      throw new Error('DATABASE_URL_MISSING: DATABASE_URL is required on Vercel.');
+    }
+    return;
+  }
+
+  if (!schemaPromise) {
+    schemaPromise = (async () => {
+      const sql = neon(process.env.DATABASE_URL!);
+      await sql`
+        create table if not exists users (
+          id uuid primary key default gen_random_uuid(),
+          email text unique not null,
+          password_hash text,
+          name text,
+          avatar_url text,
+          created_at timestamptz not null default now()
+        )
+      `;
+      await sql`alter table users add column if not exists password_hash text`;
+      await sql`
+        create table if not exists pens (
+          id text primary key,
+          title text not null default 'Untitled',
+          html text not null default '',
+          css text not null default '',
+          js text not null default '',
+          owner_key uuid not null,
+          user_id uuid references users(id) on delete cascade,
+          visibility text not null default 'public',
+          created_at timestamptz not null default now(),
+          updated_at timestamptz not null default now(),
+          view_count integer not null default 0
+        )
+      `;
+      await sql`create index if not exists idx_pens_user_id on pens(user_id)`;
+      await sql`create index if not exists idx_pens_created_at on pens(created_at desc)`;
+    })().catch((err) => {
+      schemaPromise = null;
+      throw err;
+    });
+  }
+
+  return schemaPromise;
+}
+
 async function readLocalStore(): Promise<LocalStore> {
+  if (process.env.VERCEL === '1') {
+    throw new Error('DATABASE_URL_MISSING: DATABASE_URL is required on Vercel.');
+  }
   try {
     const raw = await fs.readFile(STORE_PATH, 'utf8');
     const parsed = JSON.parse(raw) as Partial<LocalStore>;
@@ -33,6 +85,9 @@ async function readLocalStore(): Promise<LocalStore> {
 }
 
 async function mutateLocalStore<T>(fn: (store: LocalStore) => T): Promise<T> {
+  if (process.env.VERCEL === '1') {
+    throw new Error('DATABASE_URL_MISSING: DATABASE_URL is required on Vercel.');
+  }
   const next = writeQueue.then(async () => {
     const store = await readLocalStore();
     const result = fn(store);
@@ -94,6 +149,7 @@ export async function createPen(input: {
   userId?: string | null;
   visibility?: PenVisibility;
 }): Promise<Pen> {
+  await ensureSchema();
   const id = nanoid(10);
   const ownerKey = crypto.randomUUID();
   const visibility = input.visibility ?? 'public';
@@ -130,6 +186,7 @@ export async function createPen(input: {
 }
 
 export async function getPenById(id: string): Promise<Pen | null> {
+  await ensureSchema();
   if (hasDatabaseUrl()) {
     const sql = neon(process.env.DATABASE_URL!);
     const rows = await sql`select * from pens where id = ${id} limit 1`;
@@ -144,6 +201,7 @@ export async function updatePen(
   id: string,
   patch: Partial<Pick<Pen, 'title' | 'html' | 'css' | 'js' | 'visibility'>>
 ): Promise<Pen | null> {
+  await ensureSchema();
   if (hasDatabaseUrl()) {
     const existing = await getPenById(id);
     if (!existing) return null;
@@ -177,6 +235,7 @@ export async function updatePen(
 }
 
 export async function deletePen(id: string): Promise<boolean> {
+  await ensureSchema();
   if (hasDatabaseUrl()) {
     const sql = neon(process.env.DATABASE_URL!);
     const rows = await sql`delete from pens where id = ${id} returning id`;
@@ -191,6 +250,7 @@ export async function deletePen(id: string): Promise<boolean> {
 }
 
 export async function listPensByUserId(userId: string): Promise<PublicPen[]> {
+  await ensureSchema();
   if (hasDatabaseUrl()) {
     const sql = neon(process.env.DATABASE_URL!);
     const rows = await sql`
@@ -212,6 +272,7 @@ export async function claimPensForUser(
   userId: string,
   claims: Array<{ id: string; ownerKey: string }>
 ): Promise<string[]> {
+  await ensureSchema();
   if (claims.length === 0) return [];
 
   if (hasDatabaseUrl()) {
@@ -250,6 +311,7 @@ export async function claimPensForUser(
 }
 
 export async function findUserByEmail(email: string): Promise<User | null> {
+  await ensureSchema();
   const normalized = email.trim().toLowerCase();
   if (hasDatabaseUrl()) {
     const sql = neon(process.env.DATABASE_URL!);
@@ -262,6 +324,7 @@ export async function findUserByEmail(email: string): Promise<User | null> {
 }
 
 export async function findUserById(id: string): Promise<User | null> {
+  await ensureSchema();
   if (hasDatabaseUrl()) {
     const sql = neon(process.env.DATABASE_URL!);
     const rows = await sql`select * from users where id = ${id} limit 1`;
@@ -278,6 +341,7 @@ export async function createUser(input: {
   name?: string | null;
   avatarUrl?: string | null;
 }): Promise<User> {
+  await ensureSchema();
   const email = input.email.trim().toLowerCase();
   const name = input.name?.trim() || null;
   const avatarUrl = input.avatarUrl ?? null;
@@ -311,6 +375,7 @@ export async function upsertOAuthUser(input: {
   name: string | null;
   avatarUrl: string | null;
 }): Promise<User> {
+  await ensureSchema();
   const existing = await findUserByEmail(input.email);
   if (existing) {
     if (hasDatabaseUrl()) {
