@@ -1,6 +1,5 @@
 import React from 'react';
 import { toPublicUser } from '@/lib/auth';
-import { getBackendLanguage } from '@/lib/languages';
 import { getServerSession } from '@/lib/session-server';
 import type { PanelKey } from '@/lib/types';
 import {
@@ -39,7 +38,6 @@ export default async function EditorPage({
 
   if (backendLang || penType === 'backend') {
     const resolvedLang = backendLang ?? 'python';
-    const spec = getBackendLanguage(resolvedLang);
     return (
       <WorkspaceShell
         key={`backend-${resolvedLang}`}
@@ -48,7 +46,7 @@ export default async function EditorPage({
         initialHtml=""
         initialCss=""
         initialJs=""
-        initialCode={spec.starterCode}
+        initialCode=""
         initialUser={publicUser}
         initialLayout={initialLayout}
         initialEditors={initialEditors}

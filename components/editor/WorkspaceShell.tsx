@@ -579,14 +579,10 @@ export function WorkspaceShell({
 
   function handleBackendLanguageSwitch(nextLang: BackendLanguage) {
     if (nextLang === backendLanguage) return;
-    const prevStarter = getBackendLanguage(backendLanguage).starterCode;
     const nextSpec = getBackendLanguage(nextLang);
     setBackendLanguage(nextLang);
     setRunResult(null);
     setRunError(null);
-    if (!code.trim() || code === prevStarter) {
-      setCode(nextSpec.starterCode);
-    }
     setActivity(`Switched to ${nextSpec.runtimeLabel}`);
   }
 
