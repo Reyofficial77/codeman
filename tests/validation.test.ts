@@ -101,4 +101,39 @@ describe('validation', () => {
     expect(parseBackendLanguageParam('rust')).toBe('rust');
     expect(parseBackendLanguageParam('unknown')).toBeUndefined();
   });
+
+  it('validates multi-file backend pen payloads and rejects duplicates or empty arrays', () => {
+    const ok = validatePenPayload({
+      kind: 'backend',
+      language: 'python',
+      files: [
+        { id: 'f1', path: 'main.py', language: 'python', content: 'print(1)' },
+        { id: 'f2', path: 'src/Main.java', language: 'java', content: 'class Main {}' },
+      ],
+      folders: ['src', 'empty-dir'],
+    });
+    expect(ok.ok).toBe(true);
+    if (ok.ok) {
+      expect(ok.data.files).toHaveLength(2);
+      expect(ok.data.folders).toEqual(['empty-dir', 'src']);
+    }
+
+    const dup = validatePenPayload({
+      kind: 'backend',
+      files: [
+        { id: 'f1', path: 'main.py', language: 'python', content: '' },
+        { id: 'f2', path: 'MAIN.PY', language: 'python', content: '' },
+      ],
+    });
+    expect(dup.ok).toBe(false);
+    if (!dup.ok) {
+      expect(dup.code).toBe('INVALID_FILES');
+    }
+
+    const empty = validatePenPayload({ kind: 'backend', files: [] });
+    expect(empty.ok).toBe(false);
+    if (!empty.ok) {
+      expect(empty.code).toBe('INVALID_FILES');
+    }
+  });
 });

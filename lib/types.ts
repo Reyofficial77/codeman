@@ -42,6 +42,18 @@ export interface EditorSettings {
   disableJs: boolean;
 }
 
+export interface BackendFile {
+  id: string;
+  path: string;
+  language: BackendLanguage;
+  content: string;
+}
+
+export interface BackendWorkspaceData {
+  files: BackendFile[];
+  folders: string[];
+}
+
 export interface Pen {
   id: string;
   title: string;
@@ -51,6 +63,8 @@ export interface Pen {
   css: string;
   js: string;
   code: string;
+  files: BackendFile[];
+  folders: string[];
   ownerKey: string;
   userId: string | null;
   visibility: PenVisibility;
@@ -68,6 +82,8 @@ export interface PublicPen {
   css: string;
   js: string;
   code: string;
+  files: BackendFile[];
+  folders: string[];
   userId: string | null;
   visibility: PenVisibility;
   createdAt: string;

@@ -112,6 +112,8 @@ export async function PUT(
     css: raw.css ?? pen.css,
     js: raw.js ?? pen.js,
     code: raw.code ?? pen.code,
+    files: raw.files !== undefined ? raw.files : pen.files,
+    folders: raw.folders !== undefined ? raw.folders : pen.folders,
     visibility: raw.visibility ?? pen.visibility,
   });
 

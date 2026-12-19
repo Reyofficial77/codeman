@@ -1,10 +1,11 @@
 import { NextResponse } from 'next/server';
+import { getFileExtension, normalizeRelativePath } from '@/lib/backend-files';
 import { getPenById } from '@/lib/db';
 import { getBackendLanguage } from '@/lib/languages';
 import { getServerSession, isValidPenId } from '@/lib/session-server';
 
 export async function GET(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ id: string; ext: string }> }
 ) {
   const { id, ext } = await context.params;
@@ -29,14 +30,34 @@ export async function GET(
 
   let content: string;
   if (pen.kind === 'backend') {
-    if (!pen.language) {
-      return new NextResponse('Not found.', { status: 404 });
+    const url = new URL(request.url);
+    const rawFileParam = url.searchParams.get('file');
+    if (rawFileParam) {
+      const normalized = normalizeRelativePath(rawFileParam);
+      if (!normalized) {
+        return new NextResponse('Not found.', { status: 404 });
+      }
+      const matched = pen.files.find(
+        (f) => f.path.toLowerCase() === normalized.toLowerCase()
+      );
+      if (!matched || getFileExtension(matched.path, matched.language) !== ext) {
+        return new NextResponse('Not found.', { status: 404 });
+      }
+      content = matched.content;
+    } else {
+      const matched = pen.files.find(
+        (f) =>
+          getFileExtension(f.path, f.language) === ext ||
+          getBackendLanguage(f.language).extension === ext
+      );
+      if (matched) {
+        content = matched.content;
+      } else if (pen.language && getBackendLanguage(pen.language).extension === ext) {
+        content = pen.code;
+      } else {
+        return new NextResponse('Not found.', { status: 404 });
+      }
     }
-    const spec = getBackendLanguage(pen.language);
-    if (ext !== spec.extension) {
-      return new NextResponse('Not found.', { status: 404 });
-    }
-    content = pen.code;
   } else {
     if (ext !== 'html' && ext !== 'css' && ext !== 'js') {
       return new NextResponse('Not found.', { status: 404 });

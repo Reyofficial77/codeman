@@ -83,6 +83,8 @@ export default async function SavedPenPage({
       initialCss={pen.css}
       initialJs={pen.js}
       initialCode={pen.code}
+      initialFiles={pen.files}
+      initialFolders={pen.folders}
       initialUser={session ? toPublicUser(session) : null}
       initialOwnerUserId={pen.userId}
       initialLayout={initialLayout}

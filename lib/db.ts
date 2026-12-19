@@ -3,8 +3,9 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { neon } from '@neondatabase/serverless';
 import { nanoid } from 'nanoid';
+import { hydrateBackendWorkspace } from './backend-files';
 import { isBackendLanguage } from './languages';
-import type { BackendLanguage, Pen, PenKind, PenVisibility, PublicPen, User } from './types';
+import type { BackendFile, BackendLanguage, Pen, PenKind, PenVisibility, PublicPen, User } from './types';
 
 interface LocalStore {
   pens: Pen[];
@@ -53,6 +54,8 @@ async function ensureSchema(): Promise<void> {
           css text not null default '',
           js text not null default '',
           code text not null default '',
+          files jsonb,
+          folders jsonb,
           owner_key uuid not null,
           user_id uuid references users(id) on delete cascade,
           visibility text not null default 'public',
@@ -64,6 +67,8 @@ async function ensureSchema(): Promise<void> {
       await sql`alter table pens add column if not exists kind text not null default 'frontend'`;
       await sql`alter table pens add column if not exists language text`;
       await sql`alter table pens add column if not exists code text not null default ''`;
+      await sql`alter table pens add column if not exists files jsonb`;
+      await sql`alter table pens add column if not exists folders jsonb`;
       await sql`create index if not exists idx_pens_user_id on pens(user_id)`;
       await sql`create index if not exists idx_pens_created_at on pens(created_at desc)`;
     })().catch((err) => {
@@ -106,18 +111,43 @@ async function mutateLocalStore<T>(fn: (store: LocalStore) => T): Promise<T> {
   return next;
 }
 
+function parseJsonArray<T>(value: unknown): T[] {
+  if (Array.isArray(value)) return value as T[];
+  if (typeof value === 'string' && value.trim().length > 0) {
+    try {
+      const parsed = JSON.parse(value) as unknown;
+      return Array.isArray(parsed) ? (parsed as T[]) : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
 function normalizePen(raw: Pen): Pen {
   const kind: PenKind = raw.kind === 'backend' ? 'backend' : 'frontend';
   const language: BackendLanguage | null =
     kind === 'backend' && isBackendLanguage(raw.language) ? raw.language : null;
+  const code = String(raw.code ?? '');
+  const hydrated =
+    kind === 'backend'
+      ? hydrateBackendWorkspace({
+          language,
+          code,
+          files: Array.isArray(raw.files) ? raw.files : null,
+          folders: Array.isArray(raw.folders) ? raw.folders : null,
+        })
+      : { files: [] as BackendFile[], folders: [] as string[] };
   return {
     ...raw,
     kind,
-    language,
+    language: kind === 'backend' ? language ?? hydrated.files[0].language : null,
     html: String(raw.html ?? ''),
     css: String(raw.css ?? ''),
     js: String(raw.js ?? ''),
-    code: String(raw.code ?? ''),
+    code,
+    files: hydrated.files,
+    folders: hydrated.folders,
   };
 }
 
@@ -125,15 +155,29 @@ function mapPenRow(row: Record<string, unknown>): Pen {
   const kind: PenKind = row.kind === 'backend' ? 'backend' : 'frontend';
   const language: BackendLanguage | null =
     kind === 'backend' && isBackendLanguage(row.language) ? row.language : null;
+  const code = String(row.code ?? '');
+  const rawFiles = parseJsonArray<BackendFile>(row.files);
+  const rawFolders = parseJsonArray<string>(row.folders);
+  const hydrated =
+    kind === 'backend'
+      ? hydrateBackendWorkspace({
+          language,
+          code,
+          files: rawFiles,
+          folders: rawFolders,
+        })
+      : { files: [] as BackendFile[], folders: [] as string[] };
   return {
     id: String(row.id),
     title: String(row.title ?? 'Untitled'),
     kind,
-    language,
+    language: kind === 'backend' ? language ?? hydrated.files[0].language : null,
     html: String(row.html ?? ''),
     css: String(row.css ?? ''),
     js: String(row.js ?? ''),
-    code: String(row.code ?? ''),
+    code,
+    files: hydrated.files,
+    folders: hydrated.folders,
     ownerKey: String(row.owner_key),
     userId: row.user_id ? String(row.user_id) : null,
     visibility: (row.visibility as PenVisibility) ?? 'public',
@@ -164,6 +208,8 @@ export function toPublicPen(pen: Pen): PublicPen {
     css: pen.css,
     js: pen.js,
     code: pen.code,
+    files: pen.files,
+    folders: pen.folders,
     userId: pen.userId,
     visibility: pen.visibility,
     createdAt: pen.createdAt,
@@ -180,6 +226,8 @@ export async function createPen(input: {
   css: string;
   js: string;
   code?: string;
+  files?: BackendFile[];
+  folders?: string[];
   userId?: string | null;
   visibility?: PenVisibility;
 }): Promise<Pen> {
@@ -192,12 +240,24 @@ export async function createPen(input: {
   const language: BackendLanguage | null =
     kind === 'backend' && isBackendLanguage(input.language) ? input.language : null;
   const code = input.code ?? '';
+  const hydrated =
+    kind === 'backend'
+      ? hydrateBackendWorkspace({
+          language,
+          code,
+          files: input.files ?? null,
+          folders: input.folders ?? null,
+        })
+      : { files: [] as BackendFile[], folders: [] as string[] };
+  const resolvedLanguage = kind === 'backend' ? language ?? hydrated.files[0].language : null;
 
   if (hasDatabaseUrl()) {
     const sql = neon(process.env.DATABASE_URL!);
+    const filesJson = kind === 'backend' ? JSON.stringify(hydrated.files) : null;
+    const foldersJson = kind === 'backend' ? JSON.stringify(hydrated.folders) : null;
     const rows = await sql`
-      insert into pens (id, title, kind, language, html, css, js, code, owner_key, user_id, visibility)
-      values (${id}, ${input.title}, ${kind}, ${language}, ${input.html}, ${input.css}, ${input.js}, ${code}, ${ownerKey}, ${userId}, ${visibility})
+      insert into pens (id, title, kind, language, html, css, js, code, files, folders, owner_key, user_id, visibility)
+      values (${id}, ${input.title}, ${kind}, ${resolvedLanguage}, ${input.html}, ${input.css}, ${input.js}, ${code}, ${filesJson}::jsonb, ${foldersJson}::jsonb, ${ownerKey}, ${userId}, ${visibility})
       returning *
     `;
     return mapPenRow(rows[0] as Record<string, unknown>);
@@ -208,11 +268,13 @@ export async function createPen(input: {
     id,
     title: input.title,
     kind,
-    language,
+    language: resolvedLanguage,
     html: input.html,
     css: input.css,
     js: input.js,
     code,
+    files: hydrated.files,
+    folders: hydrated.folders,
     ownerKey,
     userId,
     visibility,
@@ -241,7 +303,9 @@ export async function getPenById(id: string): Promise<Pen | null> {
 
 export async function updatePen(
   id: string,
-  patch: Partial<Pick<Pen, 'title' | 'kind' | 'language' | 'html' | 'css' | 'js' | 'code' | 'visibility'>>
+  patch: Partial<
+    Pick<Pen, 'title' | 'kind' | 'language' | 'html' | 'css' | 'js' | 'code' | 'files' | 'folders' | 'visibility'>
+  >
 ): Promise<Pen | null> {
   await ensureSchema();
   if (hasDatabaseUrl()) {
@@ -254,6 +318,18 @@ export async function updatePen(
           ? patch.language
           : existing.language
         : null;
+    const nextCode = patch.code ?? existing.code;
+    const hydrated =
+      nextKind === 'backend'
+        ? hydrateBackendWorkspace({
+            language: nextLanguage,
+            code: nextCode,
+            files: patch.files !== undefined ? patch.files : existing.files,
+            folders: patch.folders !== undefined ? patch.folders : existing.folders,
+          })
+        : { files: [] as BackendFile[], folders: [] as string[] };
+    const filesJson = nextKind === 'backend' ? JSON.stringify(hydrated.files) : null;
+    const foldersJson = nextKind === 'backend' ? JSON.stringify(hydrated.folders) : null;
     const sql = neon(process.env.DATABASE_URL!);
     const rows = await sql`
       update pens
@@ -264,7 +340,9 @@ export async function updatePen(
         html = ${patch.html ?? existing.html},
         css = ${patch.css ?? existing.css},
         js = ${patch.js ?? existing.js},
-        code = ${patch.code ?? existing.code},
+        code = ${nextCode},
+        files = ${filesJson}::jsonb,
+        folders = ${foldersJson}::jsonb,
         visibility = ${patch.visibility ?? existing.visibility},
         updated_at = now()
       where id = ${id}

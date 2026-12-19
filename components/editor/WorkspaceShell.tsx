@@ -2,11 +2,35 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { AlertCircle, Eye, Maximize2, Minimize2, Sparkles, Terminal } from 'lucide-react';
+import {
+  AlertCircle,
+  Eye,
+  Maximize2,
+  Minimize2,
+  PanelLeft,
+  Plus,
+  Sparkles,
+  Terminal,
+  X,
+} from 'lucide-react';
+import {
+  addBackendFile,
+  addBackendFolder,
+  deleteBackendFile,
+  deleteBackendFolder,
+  generateUniqueFilePath,
+  getBaseName,
+  getParentFolder,
+  hydrateBackendWorkspace,
+  renameBackendFile,
+  renameBackendFolder,
+} from '@/lib/backend-files';
 import { buildPreviewDocument } from '@/lib/preview-builder';
 import { DEFAULT_SETTINGS } from '@/lib/defaults';
 import { BACKEND_LANGUAGES, getBackendLanguage } from '@/lib/languages';
+import { detectStdinRequirement } from '@/lib/stdin-detect';
 import type {
+  BackendFile,
   BackendLanguage,
   BackendRunResult,
   EditorSettings,
@@ -21,6 +45,7 @@ import type {
 import { MAX_TOTAL_CHARS, clampFontSize } from '@/lib/validation';
 import { AuthModal } from '../auth/AuthModal';
 import { LanguageIcon } from '../ui/LanguageIcons';
+import { BackendFileExplorer } from './BackendFileExplorer';
 import { BackendOutputPane } from './BackendOutputPane';
 import { CodeMirrorPanel, formatCode } from './CodeMirrorPanel';
 import { LimitDialog } from './LimitDialog';
@@ -51,6 +76,8 @@ interface WorkspaceShellProps {
   initialCss: string;
   initialJs: string;
   initialCode?: string;
+  initialFiles?: BackendFile[];
+  initialFolders?: string[];
   initialUser: PublicUser | null;
   initialOwnerUserId?: string | null;
   initialLayout: LayoutPreset;
@@ -94,6 +121,8 @@ export function WorkspaceShell({
   initialCss,
   initialJs,
   initialCode = '',
+  initialFiles,
+  initialFolders,
   initialUser,
   initialOwnerUserId = null,
   initialLayout,
@@ -104,20 +133,49 @@ export function WorkspaceShell({
   const isBackend = initialKind === 'backend';
   const defaultCodeTab = resolveDefaultCodeTab(initialEditors, initialTab);
 
+  const initialBackendWs = useMemo(
+    () =>
+      isBackend
+        ? hydrateBackendWorkspace({
+            language: initialLanguage,
+            code: initialCode,
+            files: initialFiles ?? null,
+            folders: initialFolders ?? null,
+          })
+        : { files: [] as BackendFile[], folders: [] as string[] },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
+
   const [penId, setPenId] = useState<string | null>(initialPenId);
   const [title, setTitle] = useState<string>(initialTitle);
   const [html, setHtml] = useState<string>(initialHtml);
   const [css, setCss] = useState<string>(initialCss);
   const [js, setJs] = useState<string>(initialJs);
-  const [backendLanguage, setBackendLanguage] = useState<BackendLanguage>(
-    initialLanguage ?? 'python'
+  const [backendFiles, setBackendFiles] = useState<BackendFile[]>(initialBackendWs.files);
+  const [backendFolders, setBackendFolders] = useState<string[]>(initialBackendWs.folders);
+  const [activeFileId, setActiveFileId] = useState<string>(
+    () => initialBackendWs.files[0]?.id ?? ''
   );
-  const [code, setCode] = useState<string>(initialCode);
-  const [stdin, setStdin] = useState<string>('');
+  const [openTabIds, setOpenTabIds] = useState<string[]>(() =>
+    initialBackendWs.files.map((f) => f.id)
+  );
+  const [explorerOpen, setExplorerOpen] = useState<boolean>(true);
+  const [mobileExplorerOpen, setMobileExplorerOpen] = useState<boolean>(false);
+  const [selectedFolder, setSelectedFolder] = useState<string>('');
+  const [fileError, setFileError] = useState<string | null>(null);
+  const [addLangMenuOpen, setAddLangMenuOpen] = useState<boolean>(false);
+  const [renamingTabId, setRenamingTabId] = useState<string | null>(null);
+  const [draftTabPath, setDraftTabPath] = useState<string>('');
+  const [lastRanPath, setLastRanPath] = useState<string | null>(null);
+  const [awaitingInput, setAwaitingInput] = useState<boolean>(false);
+  const [pendingInputPrompts, setPendingInputPrompts] = useState<string[]>([]);
+  const [lastUsedStdin, setLastUsedStdin] = useState<string | null>(null);
   const [running, setRunning] = useState<boolean>(false);
   const [runResult, setRunResult] = useState<BackendRunResult | null>(null);
   const [runError, setRunError] = useState<string | null>(null);
   const [newPenModalOpen, setNewPenModalOpen] = useState<boolean>(false);
+  const addLangMenuRef = useRef<HTMLDivElement | null>(null);
 
   const [user, setUser] = useState<PublicUser | null>(initialUser);
   const [ownerUserId, setOwnerUserId] = useState<string | null>(initialOwnerUserId);
@@ -160,10 +218,41 @@ export function WorkspaceShell({
         })
   );
 
+  const activeFile = useMemo(
+    () =>
+      isBackend
+        ? backendFiles.find((f) => f.id === activeFileId) ?? backendFiles[0] ?? null
+        : null,
+    [isBackend, backendFiles, activeFileId]
+  );
+  const backendLanguage: BackendLanguage = activeFile?.language ?? initialLanguage ?? 'python';
   const backendSpec = useMemo(
     () => getBackendLanguage(backendLanguage),
     [backendLanguage]
   );
+
+  const openFiles = useMemo(() => {
+    if (!isBackend) return [] as BackendFile[];
+    const byId = new Map(backendFiles.map((f) => [f.id, f]));
+    const list = openTabIds.map((id) => byId.get(id)).filter((f): f is BackendFile => Boolean(f));
+    if (list.length === 0 && backendFiles[0]) {
+      return [backendFiles[0]];
+    }
+    return list;
+  }, [isBackend, backendFiles, openTabIds]);
+
+  const duplicateBaseNames = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const f of openFiles) {
+      const base = getBaseName(f.path).toLowerCase();
+      counts.set(base, (counts.get(base) ?? 0) + 1);
+    }
+    const dups = new Set<string>();
+    for (const [name, count] of counts.entries()) {
+      if (count > 1) dups.add(name);
+    }
+    return dups;
+  }, [openFiles]);
 
   const mainRef = useRef<HTMLDivElement | null>(null);
   const hasHydratedCodeChangeRef = useRef(false);
@@ -183,7 +272,9 @@ export function WorkspaceShell({
   const hasSyntaxError = !isBackend && Boolean(htmlSyntaxError || cssSyntaxError || jsSyntaxError);
   const activeSyntaxError = isBackend ? null : syntaxErrorsByPanel[activeCodeTab];
 
-  const totalChars = isBackend ? code.length : html.length + css.length + js.length;
+  const totalChars = isBackend
+    ? backendFiles.reduce((sum, f) => sum + f.content.length, 0)
+    : html.length + css.length + js.length;
   const overLimit = totalChars > MAX_TOTAL_CHARS;
 
   const [localOwnerKeys, setLocalOwnerKeys] = useState<Record<string, string>>({});
@@ -267,49 +358,91 @@ export function WorkspaceShell({
     [isBackend, html, css, js, settings.disableJs, hasSyntaxError]
   );
 
-  const handleRunBackend = useCallback(async () => {
-    if (!isBackend || running) return;
-    if (!code.trim()) {
-      setRunError('Code cannot be empty.');
+  const executeBackendCode = useCallback(
+    async (stdinValue: string) => {
+      if (!isBackend || running || !activeFile) return;
+
+      const spec = getBackendLanguage(activeFile.language);
+      setAwaitingInput(false);
+      setRunning(true);
+      setRunError(null);
+      setLastUsedStdin(stdinValue.length > 0 ? stdinValue : null);
+      setActivity(`Running ${activeFile.path} (${spec.label})...`);
+      setMobileTab('result');
+
+      try {
+        const res = await fetch('/api/run', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            language: activeFile.language,
+            code: activeFile.content,
+            stdin: stdinValue,
+          }),
+        });
+        const data = (await res.json().catch(() => ({}))) as BackendRunResult & { error?: string };
+        if (!res.ok) {
+          setRunResult(null);
+          setRunError(data.error || 'Failed to execute code.');
+          setActivity('Execution failed');
+          return;
+        }
+
+        setRunResult(data);
+        setLastRanPath(activeFile.path);
+        const timing = data.timeSec ? ` in ${data.timeSec}s` : '';
+        setActivity(`${activeFile.path}: ${data.statusDescription}${timing}`);
+      } catch {
+        setRunResult(null);
+        setRunError('Network error while contacting the code runner.');
+        setActivity('Execution failed');
+      } finally {
+        setRunning(false);
+      }
+    },
+    [isBackend, running, activeFile]
+  );
+
+  const handleRunBackend = useCallback(() => {
+    if (!isBackend || running || !activeFile) return;
+    if (!activeFile.content.trim()) {
+      setAwaitingInput(false);
+      setRunError(`Code in ${activeFile.path} cannot be empty.`);
       setRunResult(null);
       setActivity('Cannot run empty code');
       return;
     }
 
-    setRunning(true);
-    setRunError(null);
-    setActivity(`Running ${backendSpec.label}...`);
-    setMobileTab('result');
-
-    try {
-      const res = await fetch('/api/run', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          language: backendLanguage,
-          code,
-          stdin,
-        }),
-      });
-      const data = (await res.json().catch(() => ({}))) as BackendRunResult & { error?: string };
-      if (!res.ok) {
-        setRunResult(null);
-        setRunError(data.error || 'Failed to execute code.');
-        setActivity('Execution failed');
-        return;
-      }
-
-      setRunResult(data);
-      const timing = data.timeSec ? ` in ${data.timeSec}s` : '';
-      setActivity(`${data.statusDescription}${timing}`);
-    } catch {
-      setRunResult(null);
-      setRunError('Network error while contacting the code runner.');
-      setActivity('Execution failed');
-    } finally {
-      setRunning(false);
+    const detection = detectStdinRequirement(activeFile.language, activeFile.content);
+    if (detection.needsInput) {
+      setRunError(null);
+      setPendingInputPrompts(detection.prompts);
+      setAwaitingInput(true);
+      setMobileTab('result');
+      setActivity(`Waiting for input (${activeFile.path})...`);
+      return;
     }
-  }, [isBackend, running, code, stdin, backendLanguage, backendSpec.label]);
+
+    void executeBackendCode('');
+  }, [isBackend, running, activeFile, executeBackendCode]);
+
+  useEffect(() => {
+    if (!addLangMenuOpen) return;
+    function onMouseDown(event: MouseEvent) {
+      if (addLangMenuRef.current && !addLangMenuRef.current.contains(event.target as Node)) {
+        setAddLangMenuOpen(false);
+      }
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') setAddLangMenuOpen(false);
+    }
+    document.addEventListener('mousedown', onMouseDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [addLangMenuOpen]);
 
   useEffect(() => {
     if (isBackend) return;
@@ -360,7 +493,14 @@ export function WorkspaceShell({
         (Boolean(currentOwnerKey) || (Boolean(user) && ownerUserId === user?.id));
 
       const payload = isBackend
-        ? { title, kind: 'backend' as const, language: backendLanguage, code }
+        ? {
+            title,
+            kind: 'backend' as const,
+            language: activeFile?.language ?? backendLanguage,
+            code: activeFile?.content ?? '',
+            files: backendFiles,
+            folders: backendFolders,
+          }
         : { title, kind: 'frontend' as const, html, css, js };
 
       try {
@@ -447,7 +587,22 @@ export function WorkspaceShell({
         });
       }
     },
-    [overLimit, penId, localOwnerKeys, user, ownerUserId, isBackend, backendLanguage, code, title, html, css, js]
+    [
+      overLimit,
+      penId,
+      localOwnerKeys,
+      user,
+      ownerUserId,
+      isBackend,
+      activeFile,
+      backendLanguage,
+      backendFiles,
+      backendFolders,
+      title,
+      html,
+      css,
+      js,
+    ]
   );
 
   useEffect(() => {
@@ -465,7 +620,7 @@ export function WorkspaceShell({
     }, 2000);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [html, css, js, code, title, backendLanguage]);
+  }, [html, css, js, backendFiles, backendFolders, title]);
 
   // Global keyboard shortcuts (Ctrl/Cmd+S, Ctrl/Cmd+Enter, Alt+1/2/3).
   useEffect(() => {
@@ -494,9 +649,10 @@ export function WorkspaceShell({
         event.preventDefault();
         void performSave(false);
       } else if (event.key === 'Enter') {
+        if (isBackend && awaitingInput) return;
         event.preventDefault();
         if (isBackend) {
-          void handleRunBackend();
+          handleRunBackend();
         } else {
           rebuildPreview(true);
         }
@@ -504,7 +660,7 @@ export function WorkspaceShell({
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isBackend, performSave, rebuildPreview, handleRunBackend, selectCodeTab]);
+  }, [isBackend, awaitingInput, performSave, rebuildPreview, handleRunBackend, selectCodeTab]);
 
   // Drag resizer logic.
   useEffect(() => {
@@ -543,15 +699,17 @@ export function WorkspaceShell({
   async function handleFormatActiveTab() {
     if (formatting) return;
     if (isBackend) {
-      if (!backendSpec.supportsPrettier) return;
+      if (!activeFile || !backendSpec.supportsPrettier) return;
       setFormatting(true);
-      setActivity(`Formatting ${backendSpec.label}...`);
+      setActivity(`Formatting ${activeFile.path}...`);
       try {
-        const formatted = await formatCode(backendLanguage, code);
-        if (formatted !== code) setCode(formatted);
-        setActivity(`Formatted ${backendSpec.label}`);
+        const formatted = await formatCode(activeFile.language, activeFile.content);
+        if (formatted !== activeFile.content) {
+          updateBackendFileContent(activeFile.id, formatted);
+        }
+        setActivity(`Formatted ${activeFile.path}`);
       } catch {
-        setActivity(`Unable to format ${backendSpec.label}`);
+        setActivity(`Unable to format ${activeFile.path}`);
       } finally {
         setFormatting(false);
       }
@@ -577,13 +735,174 @@ export function WorkspaceShell({
     }
   }
 
-  function handleBackendLanguageSwitch(nextLang: BackendLanguage) {
-    if (nextLang === backendLanguage) return;
-    const nextSpec = getBackendLanguage(nextLang);
-    setBackendLanguage(nextLang);
-    setRunResult(null);
-    setRunError(null);
-    setActivity(`Switched to ${nextSpec.runtimeLabel}`);
+  function updateBackendFileContent(fileId: string, nextContent: string) {
+    setBackendFiles((prev) =>
+      prev.map((f) => (f.id === fileId ? { ...f, content: nextContent } : f))
+    );
+  }
+
+  function openBackendFile(fileId: string) {
+    setAwaitingInput(false);
+    setOpenTabIds((prev) => (prev.includes(fileId) ? prev : [...prev, fileId]));
+    setActiveFileId(fileId);
+    setMobileTab('html');
+    setMobileExplorerOpen(false);
+  }
+
+  function closeBackendTab(fileId: string) {
+    setAwaitingInput(false);
+    setOpenTabIds((prev) => {
+      if (prev.length <= 1) return prev;
+      const idx = prev.indexOf(fileId);
+      const next = prev.filter((id) => id !== fileId);
+      if (activeFileId === fileId) {
+        const fallback = next[Math.max(0, idx - 1)] ?? next[0];
+        if (fallback) setActiveFileId(fallback);
+      }
+      return next;
+    });
+  }
+
+  function handleAddBackendFile(options: {
+    language: BackendLanguage;
+    path?: string;
+    folder?: string;
+  }): boolean {
+    const res = addBackendFile(
+      { files: backendFiles, folders: backendFolders },
+      { ...options, content: '' }
+    );
+    if (!res.ok) {
+      setFileError(res.error);
+      return false;
+    }
+    setFileError(null);
+    setBackendFiles(res.data.files);
+    setBackendFolders(res.data.folders);
+    if (res.createdFile) {
+      setOpenTabIds((prev) => [...prev, res.createdFile!.id]);
+      setActiveFileId(res.createdFile.id);
+      setMobileTab('html');
+      setMobileExplorerOpen(false);
+      setActivity(`Created ${res.createdFile.path}`);
+    }
+    return true;
+  }
+
+  function handleAddBackendFolder(folderPath: string): boolean {
+    const res = addBackendFolder(
+      { files: backendFiles, folders: backendFolders },
+      folderPath
+    );
+    if (!res.ok) {
+      setFileError(res.error);
+      return false;
+    }
+    setFileError(null);
+    setBackendFolders(res.data.folders);
+    if (res.createdFolder) {
+      setActivity(`Created folder ${res.createdFolder}`);
+    }
+    return true;
+  }
+
+  function handleRenameBackendFile(fileId: string, newPath: string): boolean {
+    const res = renameBackendFile(
+      { files: backendFiles, folders: backendFolders },
+      fileId,
+      newPath
+    );
+    if (!res.ok) {
+      setFileError(res.error);
+      return false;
+    }
+    setFileError(null);
+    setBackendFiles(res.data.files);
+    setBackendFolders(res.data.folders);
+    setActivity(`Renamed file to ${newPath}`);
+    return true;
+  }
+
+  function handleRenameBackendFolder(oldFolder: string, newFolder: string): boolean {
+    const res = renameBackendFolder(
+      { files: backendFiles, folders: backendFolders },
+      oldFolder,
+      newFolder
+    );
+    if (!res.ok) {
+      setFileError(res.error);
+      return false;
+    }
+    setFileError(null);
+    setBackendFiles(res.data.files);
+    setBackendFolders(res.data.folders);
+    if (selectedFolder === oldFolder) setSelectedFolder(newFolder);
+    setActivity(`Renamed folder to ${newFolder}`);
+    return true;
+  }
+
+  function handleDeleteBackendFile(fileId: string) {
+    const res = deleteBackendFile({ files: backendFiles, folders: backendFolders }, fileId);
+    if (!res.ok) {
+      setFileError(res.error);
+      return;
+    }
+    setAwaitingInput(false);
+    setFileError(null);
+    setBackendFiles(res.data.files);
+    setOpenTabIds((prev) => {
+      const next = prev.filter((id) => id !== fileId);
+      if (next.length === 0 && res.data.files[0]) {
+        setActiveFileId(res.data.files[0].id);
+        return [res.data.files[0].id];
+      }
+      if (activeFileId === fileId) {
+        setActiveFileId(next[0] ?? res.data.files[0]?.id ?? '');
+      }
+      return next;
+    });
+    setActivity('Deleted file');
+  }
+
+  function handleDeleteBackendFolder(folderPath: string) {
+    const res = deleteBackendFolder({ files: backendFiles, folders: backendFolders }, folderPath);
+    if (!res.ok) {
+      setFileError(res.error);
+      return;
+    }
+    setAwaitingInput(false);
+    setFileError(null);
+    setBackendFiles(res.data.files);
+    setBackendFolders(res.data.folders);
+    if (
+      selectedFolder &&
+      (selectedFolder === folderPath || selectedFolder.startsWith(`${folderPath}/`))
+    ) {
+      setSelectedFolder('');
+    }
+    const remainingIds = new Set(res.data.files.map((f) => f.id));
+    setOpenTabIds((prev) => {
+      const next = prev.filter((id) => remainingIds.has(id));
+      const ensured = next.length > 0 ? next : [res.data.files[0].id];
+      if (!remainingIds.has(activeFileId)) {
+        setActiveFileId(ensured[0]);
+      }
+      return ensured;
+    });
+    setActivity(`Deleted folder ${folderPath}`);
+  }
+
+  function commitTabRename() {
+    if (!renamingTabId) return;
+    const trimmed = draftTabPath.trim();
+    if (!trimmed) {
+      setRenamingTabId(null);
+      return;
+    }
+    const ok = handleRenameBackendFile(renamingTabId, trimmed);
+    if (ok) {
+      setRenamingTabId(null);
+    }
   }
 
   async function handleClaimAnonymousPens() {
@@ -757,7 +1076,9 @@ export function WorkspaceShell({
             }}
           >
             <LanguageIcon panel={backendLanguage} size={15} />
-            <span>{backendSpec.filename}</span>
+            <span className="truncate max-w-[140px] font-mono">
+              {activeFile ? getBaseName(activeFile.path) : backendSpec.filename}
+            </span>
           </button>
           <button
             type="button"
@@ -848,46 +1169,188 @@ export function WorkspaceShell({
         >
           {/* Unified Tab Bar with Language Logos on Left */}
           <div
-            className="flex h-10 shrink-0 items-center justify-between gap-2 select-none"
+            className="flex h-10 shrink-0 items-center justify-between gap-1 select-none"
             style={{
               backgroundColor: 'var(--bg-surface-2)',
               borderBottom: '1px solid var(--border-subtle)',
             }}
           >
             {isBackend ? (
-              <div className="flex h-full min-w-0 items-center gap-2 px-3">
-                <LanguageIcon panel={backendLanguage} size={16} />
-                <span className="truncate text-[12px] font-medium" style={{ color: 'var(--text-primary)' }}>
-                  {backendSpec.filename}
-                </span>
-                <span
-                  className="hidden sm:inline rounded-[4px] px-1.5 py-0.5 text-[11px] font-medium"
+              <div className="flex h-full min-w-0 flex-1 items-stretch">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (window.innerWidth < 768) {
+                      setMobileExplorerOpen((prev) => !prev);
+                    } else {
+                      setExplorerOpen((prev) => !prev);
+                    }
+                  }}
+                  title="Toggle Files sidebar"
+                  aria-label="Toggle Files sidebar"
+                  className="ui-transition inline-flex h-full w-9 shrink-0 items-center justify-center hover:bg-[var(--bg-surface-3)]"
                   style={{
-                    backgroundColor: 'var(--bg-surface-3)',
-                    color: 'var(--text-muted)',
+                    color: explorerOpen ? 'var(--accent-text)' : 'var(--text-secondary)',
+                    borderRight: '1px solid var(--border-subtle)',
                   }}
                 >
-                  {backendSpec.runtimeLabel}
-                </span>
-                {!penId && (
-                  <select
-                    aria-label="Backend language"
-                    value={backendLanguage}
-                    onChange={(e) => handleBackendLanguageSwitch(e.target.value as BackendLanguage)}
-                    className="ml-1 h-7 rounded-[4px] px-2 text-[12px] font-medium"
-                    style={{
-                      backgroundColor: 'var(--bg-surface-1)',
-                      color: 'var(--text-primary)',
-                      border: '1px solid var(--border-subtle)',
-                    }}
+                  <PanelLeft width={15} height={15} />
+                </button>
+
+                <div
+                  role="tablist"
+                  aria-label="Open backend files"
+                  className="flex h-full min-w-0 items-stretch overflow-x-auto"
+                >
+                  {openFiles.map((file) => {
+                    const active = activeFile?.id === file.id;
+                    const base = getBaseName(file.path);
+                    const parent = getParentFolder(file.path);
+                    const displayLabel =
+                      parent && duplicateBaseNames.has(base.toLowerCase())
+                        ? `${parent.split('/').pop()}/${base}`
+                        : base;
+                    const isRenaming = renamingTabId === file.id;
+
+                    return (
+                      <div
+                        key={file.id}
+                        role="tab"
+                        aria-selected={active}
+                        title={file.path}
+                        className="group ui-transition inline-flex h-full shrink-0 items-center gap-1.5 pl-2.5 pr-1.5 text-[12px] font-medium hover:bg-[var(--bg-surface-3)]"
+                        style={{
+                          backgroundColor: active ? 'var(--bg-surface-1)' : 'transparent',
+                          color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
+                          borderRight: '1px solid var(--border-subtle)',
+                          borderBottom: active ? '2px solid var(--accent)' : '2px solid transparent',
+                        }}
+                      >
+                        <LanguageIcon panel={file.language} size={14} />
+                        {isRenaming ? (
+                          <input
+                            type="text"
+                            value={draftTabPath}
+                            autoFocus
+                            aria-label="Rename active tab file path"
+                            onChange={(e) => setDraftTabPath(e.target.value)}
+                            onBlur={commitTabRename}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') commitTabRename();
+                              if (e.key === 'Escape') {
+                                setFileError(null);
+                                setRenamingTabId(null);
+                              }
+                            }}
+                            className="h-6 w-32 rounded-[4px] px-1.5 font-mono text-[12px]"
+                            style={{
+                              backgroundColor: 'var(--bg-surface-2)',
+                              color: 'var(--text-primary)',
+                              border: '1px solid var(--accent)',
+                            }}
+                          />
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => openBackendFile(file.id)}
+                            onDoubleClick={() => {
+                              setFileError(null);
+                              setRenamingTabId(file.id);
+                              setDraftTabPath(file.path);
+                            }}
+                            className="max-w-[140px] truncate font-mono"
+                          >
+                            {displayLabel}
+                          </button>
+                        )}
+                        {openFiles.length > 1 && !isRenaming && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              closeBackendTab(file.id);
+                            }}
+                            aria-label={`Close tab ${file.path}`}
+                            className="inline-flex h-4 w-4 items-center justify-center rounded-[3px] opacity-60 hover:bg-[var(--bg-surface-3)] hover:opacity-100"
+                          >
+                            <X width={11} height={11} />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Quick-add Language Tab Button */}
+                <div ref={addLangMenuRef} className="relative flex shrink-0 items-center px-1">
+                  <button
+                    type="button"
+                    onClick={() => setAddLangMenuOpen((prev) => !prev)}
+                    title="Add new language file tab"
+                    aria-label="Add new language file tab"
+                    aria-expanded={addLangMenuOpen}
+                    className="ui-transition inline-flex h-7 w-7 items-center justify-center rounded-[4px] hover:bg-[var(--bg-surface-3)]"
+                    style={{ color: 'var(--text-secondary)' }}
                   >
-                    {BACKEND_LANGUAGES.map((spec) => (
-                      <option key={spec.id} value={spec.id}>
-                        {spec.label}
-                      </option>
-                    ))}
-                  </select>
-                )}
+                    <Plus width={15} height={15} />
+                  </button>
+
+                  {addLangMenuOpen && (
+                    <div
+                      role="menu"
+                      aria-label="Add language file"
+                      className="absolute left-0 top-9 z-40 w-56 rounded-[8px] p-1.5"
+                      style={{
+                        backgroundColor: 'var(--bg-elevated)',
+                        border: '1px solid var(--border-strong)',
+                        boxShadow: 'var(--shadow-level-1)',
+                      }}
+                    >
+                      <div
+                        className="mb-1 px-2 py-1 text-[11px] font-medium"
+                        style={{ color: 'var(--text-muted)' }}
+                      >
+                        Add blank file{selectedFolder ? ` in ${selectedFolder}/` : ''}
+                      </div>
+                      <div className="max-h-64 overflow-y-auto space-y-0.5">
+                        {BACKEND_LANGUAGES.map((spec) => {
+                          const previewPath = generateUniqueFilePath(
+                            spec.id,
+                            backendFiles.map((f) => f.path),
+                            selectedFolder || undefined
+                          );
+                          return (
+                            <button
+                              key={spec.id}
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                handleAddBackendFile({
+                                  language: spec.id,
+                                  folder: selectedFolder || undefined,
+                                });
+                                setAddLangMenuOpen(false);
+                              }}
+                              className="ui-transition flex w-full items-center justify-between gap-2 rounded-[5px] px-2 py-1.5 text-left text-[12px] hover:bg-[var(--bg-surface-3)]"
+                              style={{ color: 'var(--text-primary)' }}
+                            >
+                              <span className="flex min-w-0 items-center gap-2">
+                                <LanguageIcon panel={spec.id} size={15} />
+                                <span className="truncate font-medium">{spec.label}</span>
+                              </span>
+                              <span
+                                className="shrink-0 font-mono text-[11px]"
+                                style={{ color: 'var(--text-muted)' }}
+                              >
+                                {getBaseName(previewPath)}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
             ) : (
               <>
@@ -941,7 +1404,18 @@ export function WorkspaceShell({
               </>
             )}
 
-            <div className="flex items-center gap-1 px-2">
+            <div className="flex shrink-0 items-center gap-1 px-2">
+              {isBackend && (
+                <span
+                  className="hidden xl:inline rounded-[4px] px-1.5 py-0.5 text-[11px] font-medium"
+                  style={{
+                    backgroundColor: 'var(--bg-surface-3)',
+                    color: 'var(--text-muted)',
+                  }}
+                >
+                  {backendSpec.runtimeLabel}
+                </span>
+              )}
               {!isBackend && activeSyntaxError && (
                 <div className="relative">
                   <button
@@ -1006,20 +1480,94 @@ export function WorkspaceShell({
           {/* Mounted CodeMirror Instances (never unmounted on tab/layout switch) */}
           <div className="relative flex min-h-0 flex-1 overflow-hidden">
             {isBackend ? (
-              <div className="flex min-h-0 min-w-0 flex-1">
-                <CodeMirrorPanel
-                  language={backendLanguage}
-                  value={code}
-                  onChange={setCode}
-                  theme={settings.theme}
-                  wordWrap={settings.wordWrap}
-                  fontSize={settings.fontSize}
-                  isVisible={true}
-                  onFocusPanel={() => undefined}
-                  onSaveShortcut={() => void performSave(false)}
-                  onRunShortcut={() => void handleRunBackend()}
-                />
-              </div>
+              <>
+                {explorerOpen && (
+                  <div
+                    className="hidden md:flex w-[215px] shrink-0 overflow-hidden"
+                    style={{ borderRight: '1px solid var(--border-subtle)' }}
+                  >
+                    <BackendFileExplorer
+                      files={backendFiles}
+                      folders={backendFolders}
+                      activeFileId={activeFile?.id ?? ''}
+                      selectedFolder={selectedFolder}
+                      defaultLanguage={backendLanguage}
+                      onSelectFolder={setSelectedFolder}
+                      onSelectFile={openBackendFile}
+                      onAddFile={handleAddBackendFile}
+                      onAddFolder={handleAddBackendFolder}
+                      onRenameFile={handleRenameBackendFile}
+                      onRenameFolder={handleRenameBackendFolder}
+                      onDeleteFile={handleDeleteBackendFile}
+                      onDeleteFolder={handleDeleteBackendFolder}
+                      errorMessage={fileError}
+                      onClearError={() => setFileError(null)}
+                    />
+                  </div>
+                )}
+
+                {mobileExplorerOpen && (
+                  <div
+                    className="fixed inset-0 z-40 flex md:hidden"
+                    style={{ backgroundColor: 'var(--overlay-scrim)' }}
+                    onMouseDown={(e) => {
+                      if (e.target === e.currentTarget) setMobileExplorerOpen(false);
+                    }}
+                  >
+                    <div
+                      className="flex h-full w-64 max-w-[85vw] flex-col overflow-hidden"
+                      style={{
+                        backgroundColor: 'var(--bg-surface-1)',
+                        borderRight: '1px solid var(--border-strong)',
+                        boxShadow: 'var(--shadow-level-2)',
+                      }}
+                    >
+                      <BackendFileExplorer
+                        files={backendFiles}
+                        folders={backendFolders}
+                        activeFileId={activeFile?.id ?? ''}
+                        selectedFolder={selectedFolder}
+                        defaultLanguage={backendLanguage}
+                        onSelectFolder={setSelectedFolder}
+                        onSelectFile={openBackendFile}
+                        onAddFile={handleAddBackendFile}
+                        onAddFolder={handleAddBackendFolder}
+                        onRenameFile={handleRenameBackendFile}
+                        onRenameFolder={handleRenameBackendFolder}
+                        onDeleteFile={handleDeleteBackendFile}
+                        onDeleteFolder={handleDeleteBackendFolder}
+                        errorMessage={fileError}
+                        onClearError={() => setFileError(null)}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+                  {openFiles.map((file) => {
+                    const isVisible = activeFile?.id === file.id;
+                    return (
+                      <div
+                        key={`${file.id}-${file.language}`}
+                        className={`${isVisible ? 'flex' : 'hidden'} min-h-0 min-w-0 flex-1`}
+                      >
+                        <CodeMirrorPanel
+                          language={file.language}
+                          value={file.content}
+                          onChange={(nextVal) => updateBackendFileContent(file.id, nextVal)}
+                          theme={settings.theme}
+                          wordWrap={settings.wordWrap}
+                          fontSize={settings.fontSize}
+                          isVisible={isVisible}
+                          onFocusPanel={() => setActiveFileId(file.id)}
+                          onSaveShortcut={() => void performSave(false)}
+                          onRunShortcut={() => void handleRunBackend()}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
             ) : (
               PANEL_TABS.map(({ key }) => {
                 const isVisible = activeCodeTab === key;
@@ -1095,17 +1643,32 @@ export function WorkspaceShell({
         >
           {isBackend ? (
             <BackendOutputPane
-              filename={backendSpec.filename}
+              filename={activeFile?.path ?? backendSpec.filename}
               runtimeLabel={backendSpec.runtimeLabel}
+              lastRanFilename={lastRanPath}
               running={running}
+              awaitingInput={awaitingInput}
+              inputPrompts={pendingInputPrompts}
+              lastUsedStdin={lastUsedStdin}
               result={runResult}
               errorMessage={runError}
-              stdin={stdin}
-              onStdinChange={setStdin}
-              onRun={() => void handleRunBackend()}
+              onSubmitInput={(val) => void executeBackendCode(val)}
+              onCancelInput={() => {
+                setAwaitingInput(false);
+                setActivity('Cancelled');
+              }}
+              onRequestInputRerun={() => {
+                setPendingInputPrompts([]);
+                setAwaitingInput(true);
+                setActivity(`Waiting for input (${activeFile?.path ?? backendSpec.filename})...`);
+              }}
+              onRun={() => handleRunBackend()}
               onClear={() => {
+                setAwaitingInput(false);
                 setRunResult(null);
                 setRunError(null);
+                setLastRanPath(null);
+                setLastUsedStdin(null);
                 setActivity('Output cleared');
               }}
             />
@@ -1145,6 +1708,7 @@ export function WorkspaceShell({
         penId={penId}
         kind={initialKind}
         language={isBackend ? backendLanguage : null}
+        files={isBackend ? backendFiles : []}
       />
 
       <NewPenChooserModal

@@ -1,5 +1,19 @@
-import { isBackendLanguage } from './languages';
-import type { BackendLanguage, LayoutPreset, PenKind, PenVisibility, VisibleEditors } from './types';
+import {
+  MAX_BACKEND_FILES,
+  MAX_BACKEND_FOLDERS,
+  collectAncestorFolders,
+  createBackendFileId,
+  normalizeRelativePath,
+} from './backend-files';
+import { getBackendLanguage, isBackendLanguage } from './languages';
+import type {
+  BackendFile,
+  BackendLanguage,
+  LayoutPreset,
+  PenKind,
+  PenVisibility,
+  VisibleEditors,
+} from './types';
 
 export const MAX_TOTAL_CHARS = 1_000_000;
 export const MAX_TITLE_LENGTH = 100;
@@ -16,6 +30,8 @@ export interface PenPayloadInput {
   css?: unknown;
   js?: unknown;
   code?: unknown;
+  files?: unknown;
+  folders?: unknown;
   visibility?: unknown;
 }
 
@@ -27,6 +43,8 @@ export interface ValidatedPenPayload {
   css: string;
   js: string;
   code: string;
+  files: BackendFile[];
+  folders: string[];
   visibility: PenVisibility;
 }
 
@@ -35,7 +53,12 @@ export type ValidationResult<T> =
   | {
       ok: false;
       error: string;
-      code: 'INVALID_TYPE' | 'LIMIT_EXCEEDED' | 'TITLE_TOO_LONG' | 'INVALID_LANGUAGE';
+      code:
+        | 'INVALID_TYPE'
+        | 'LIMIT_EXCEEDED'
+        | 'TITLE_TOO_LONG'
+        | 'INVALID_LANGUAGE'
+        | 'INVALID_FILES';
     };
 
 export function validatePenPayload(input: PenPayloadInput): ValidationResult<ValidatedPenPayload> {
@@ -57,6 +80,150 @@ export function validatePenPayload(input: PenPayloadInput): ValidationResult<Val
   const kind: PenKind = input.kind === 'backend' ? 'backend' : 'frontend';
 
   if (kind === 'backend') {
+    if (Array.isArray(input.files)) {
+      if (input.files.length === 0) {
+        return {
+          ok: false,
+          error: 'At least one file is required.',
+          code: 'INVALID_FILES',
+        };
+      }
+      if (input.files.length > MAX_BACKEND_FILES) {
+        return {
+          ok: false,
+          error: `Maximum ${MAX_BACKEND_FILES} files per pen allowed.`,
+          code: 'INVALID_FILES',
+        };
+      }
+
+      const validatedFiles: BackendFile[] = [];
+      const seenPaths = new Set<string>();
+      const seenIds = new Set<string>();
+      let totalChars = 0;
+
+      for (const rawItem of input.files) {
+        if (!rawItem || typeof rawItem !== 'object') {
+          return { ok: false, error: 'Invalid file entry.', code: 'INVALID_FILES' };
+        }
+        const item = rawItem as Record<string, unknown>;
+        const path = typeof item.path === 'string' ? normalizeRelativePath(item.path) : null;
+        if (!path) {
+          return { ok: false, error: 'Invalid file path.', code: 'INVALID_FILES' };
+        }
+        const lowerPath = path.toLowerCase();
+        if (seenPaths.has(lowerPath)) {
+          return {
+            ok: false,
+            error: `Duplicate file path: ${path}.`,
+            code: 'INVALID_FILES',
+          };
+        }
+        if (!isBackendLanguage(item.language)) {
+          return {
+            ok: false,
+            error: `Unsupported backend language for ${path}.`,
+            code: 'INVALID_LANGUAGE',
+          };
+        }
+        if (item.content !== undefined && typeof item.content !== 'string') {
+          return { ok: false, error: 'File content must be a string.', code: 'INVALID_TYPE' };
+        }
+        const content = typeof item.content === 'string' ? item.content : '';
+        totalChars += content.length;
+        let id =
+          typeof item.id === 'string' && item.id.trim().length > 0 && item.id.trim().length <= 64
+            ? item.id.trim()
+            : createBackendFileId();
+        if (seenIds.has(id)) {
+          id = createBackendFileId();
+        }
+        seenPaths.add(lowerPath);
+        seenIds.add(id);
+        validatedFiles.push({ id, path, language: item.language, content });
+      }
+
+      if (totalChars > MAX_TOTAL_CHARS) {
+        return {
+          ok: false,
+          error: `Total code length (${totalChars.toLocaleString('en-US')} characters) exceeds the ${MAX_TOTAL_CHARS.toLocaleString('en-US')} character limit.`,
+          code: 'LIMIT_EXCEEDED',
+        };
+      }
+
+      const folderSet = new Set<string>();
+      const validatedFolders: string[] = [];
+      const addFolder = (rawFolder: string): boolean => {
+        const normalized = normalizeRelativePath(rawFolder);
+        if (!normalized) return false;
+        for (const candidate of [...collectAncestorFolders(normalized), normalized]) {
+          const key = candidate.toLowerCase();
+          if (!folderSet.has(key)) {
+            folderSet.add(key);
+            validatedFolders.push(candidate);
+          }
+        }
+        return true;
+      };
+
+      if (input.folders !== undefined) {
+        if (!Array.isArray(input.folders)) {
+          return { ok: false, error: 'Folders must be an array.', code: 'INVALID_FILES' };
+        }
+        if (input.folders.length > MAX_BACKEND_FOLDERS) {
+          return {
+            ok: false,
+            error: `Maximum ${MAX_BACKEND_FOLDERS} folders per pen allowed.`,
+            code: 'INVALID_FILES',
+          };
+        }
+        for (const rawFolder of input.folders) {
+          if (typeof rawFolder !== 'string' || !addFolder(rawFolder)) {
+            return { ok: false, error: 'Invalid folder path.', code: 'INVALID_FILES' };
+          }
+        }
+      }
+
+      for (const file of validatedFiles) {
+        for (const ancestor of collectAncestorFolders(file.path)) {
+          addFolder(ancestor);
+        }
+      }
+
+      if (validatedFolders.length > MAX_BACKEND_FOLDERS) {
+        return {
+          ok: false,
+          error: `Maximum ${MAX_BACKEND_FOLDERS} folders per pen allowed.`,
+          code: 'INVALID_FILES',
+        };
+      }
+
+      const primaryLanguage: BackendLanguage = isBackendLanguage(input.language)
+        ? input.language
+        : validatedFiles[0].language;
+      const primaryFile =
+        validatedFiles.find((f) => f.language === primaryLanguage) ?? validatedFiles[0];
+
+      return {
+        ok: true,
+        data: {
+          title,
+          kind: 'backend',
+          language: primaryLanguage,
+          html: '',
+          css: '',
+          js: '',
+          code: primaryFile.content,
+          files: validatedFiles,
+          folders: validatedFolders.sort((a, b) => a.localeCompare(b)),
+          visibility,
+        },
+      };
+    }
+
+    if (input.files !== undefined) {
+      return { ok: false, error: 'Files must be an array.', code: 'INVALID_FILES' };
+    }
+
     if (!isBackendLanguage(input.language)) {
       return {
         ok: false,
@@ -75,6 +242,7 @@ export function validatePenPayload(input: PenPayloadInput): ValidationResult<Val
         code: 'LIMIT_EXCEEDED',
       };
     }
+    const spec = getBackendLanguage(input.language);
     return {
       ok: true,
       data: {
@@ -85,6 +253,15 @@ export function validatePenPayload(input: PenPayloadInput): ValidationResult<Val
         css: '',
         js: '',
         code,
+        files: [
+          {
+            id: 'file-1',
+            path: spec.filename,
+            language: input.language,
+            content: code,
+          },
+        ],
+        folders: [],
         visibility,
       },
     };
@@ -121,6 +298,8 @@ export function validatePenPayload(input: PenPayloadInput): ValidationResult<Val
       css,
       js,
       code: '',
+      files: [],
+      folders: [],
       visibility,
     },
   };

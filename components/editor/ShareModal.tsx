@@ -2,8 +2,9 @@
 
 import React, { useState } from 'react';
 import { Check, Copy } from 'lucide-react';
+import { getFileExtension } from '@/lib/backend-files';
 import { getBackendLanguage } from '@/lib/languages';
-import type { BackendLanguage, PenKind } from '@/lib/types';
+import type { BackendFile, BackendLanguage, PenKind } from '@/lib/types';
 import { validateEmbedHeight } from '@/lib/validation';
 import { Modal } from '../ui/Modal';
 
@@ -13,6 +14,7 @@ interface ShareModalProps {
   penId: string | null;
   kind?: PenKind;
   language?: BackendLanguage | null;
+  files?: BackendFile[];
 }
 
 export function ShareModal({
@@ -21,6 +23,7 @@ export function ShareModal({
   penId,
   kind = 'frontend',
   language = null,
+  files = [],
 }: ShareModalProps) {
   const [tab, setTab] = useState<'share' | 'embed'>('share');
   const [copiedKey, setCopiedKey] = useState<'link' | 'embed' | null>(null);
@@ -129,7 +132,27 @@ export function ShareModal({
             <div>
               <h3 className="mb-1.5 text-[13px] font-semibold">Raw Panel URLs</h3>
               <div className="flex flex-wrap gap-2">
-                {backendSpec ? (
+                {kind === 'backend' && files.length > 1 ? (
+                  files.map((file) => {
+                    const ext = getFileExtension(file.path, file.language);
+                    return (
+                      <a
+                        key={file.id}
+                        href={`/s/${penId}.${ext}?file=${encodeURIComponent(file.path)}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="rounded-[6px] px-2.5 py-1.5 font-mono text-[12px] font-medium hover:underline"
+                        style={{
+                          backgroundColor: 'var(--bg-surface-2)',
+                          color: 'var(--accent-text)',
+                          border: '1px solid var(--border-subtle)',
+                        }}
+                      >
+                        {file.path}
+                      </a>
+                    );
+                  })
+                ) : backendSpec ? (
                   <a
                     href={`/s/${penId}.${backendSpec.extension}`}
                     target="_blank"

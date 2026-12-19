@@ -55,6 +55,7 @@ export default async function EmbedPage({
       css={pen.css}
       js={pen.js}
       code={pen.code}
+      files={pen.files}
       initialTab={initialTab}
     />
   );

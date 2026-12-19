@@ -1,17 +1,23 @@
 'use client';
 
-import React from 'react';
-import { Play, Trash2 } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { CornerDownLeft, Play, Trash2 } from 'lucide-react';
+import { isLikelyStdinError } from '@/lib/stdin-detect';
 import type { BackendRunResult } from '@/lib/types';
 
 interface BackendOutputPaneProps {
   filename: string;
   runtimeLabel: string;
+  lastRanFilename?: string | null;
   running: boolean;
+  awaitingInput: boolean;
+  inputPrompts: string[];
+  lastUsedStdin?: string | null;
   result: BackendRunResult | null;
   errorMessage: string | null;
-  stdin: string;
-  onStdinChange: (value: string) => void;
+  onSubmitInput: (stdinValue: string) => void;
+  onCancelInput: () => void;
+  onRequestInputRerun: () => void;
   onRun: () => void;
   onClear: () => void;
 }
@@ -27,23 +33,47 @@ function formatMemory(memoryKb: number | null): string | null {
 export function BackendOutputPane({
   filename,
   runtimeLabel,
+  lastRanFilename = null,
   running,
+  awaitingInput,
+  inputPrompts,
+  lastUsedStdin = null,
   result,
   errorMessage,
-  stdin,
-  onStdinChange,
+  onSubmitInput,
+  onCancelInput,
+  onRequestInputRerun,
   onRun,
   onClear,
 }: BackendOutputPaneProps) {
+  const [answers, setAnswers] = useState<string[]>([]);
+  const [stepIndex, setStepIndex] = useState(0);
+  const [currentLine, setCurrentLine] = useState('');
+  const [freeInput, setFreeInput] = useState('');
+
+  useEffect(() => {
+    if (awaitingInput) {
+      setAnswers([]);
+      setStepIndex(0);
+      setCurrentLine('');
+      setFreeInput('');
+    }
+  }, [awaitingInput, filename]);
+
   const hasOutput = Boolean(
     result && (result.stdout || result.stderr || result.compileOutput)
   );
   const memoryText = result ? formatMemory(result.memoryKb) : null;
+  const showInputRerun = Boolean(result && !result.ok && isLikelyStdinError(result.stderr));
 
   let badgeText = 'Idle';
   let badgeColor = 'var(--text-muted)';
   let badgeBorder = 'transparent';
-  if (running) {
+  if (awaitingInput) {
+    badgeText = 'Waiting for input';
+    badgeColor = 'var(--accent-text)';
+    badgeBorder = 'var(--accent)';
+  } else if (running) {
     badgeText = 'Running...';
     badgeColor = 'var(--accent-text)';
   } else if (errorMessage) {
@@ -62,6 +92,21 @@ export function BackendOutputPane({
       badgeColor = 'var(--status-error)';
       badgeBorder = 'var(--status-error)';
     }
+  }
+
+  function advancePromptStep() {
+    const nextAnswers = [...answers, currentLine];
+    if (stepIndex + 1 < inputPrompts.length) {
+      setAnswers(nextAnswers);
+      setStepIndex(stepIndex + 1);
+      setCurrentLine('');
+    } else {
+      onSubmitInput(`${nextAnswers.join('\n')}\n`);
+    }
+  }
+
+  function submitFreeInput() {
+    onSubmitInput(freeInput ? `${freeInput}\n` : '');
   }
 
   return (
@@ -97,12 +142,12 @@ export function BackendOutputPane({
           >
             {badgeText}
           </span>
-          {result?.timeSec && (
+          {!awaitingInput && result?.timeSec && (
             <span className="hidden sm:inline text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
               {result.timeSec}s
             </span>
           )}
-          {memoryText && (
+          {!awaitingInput && memoryText && (
             <span className="hidden sm:inline text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
               {memoryText}
             </span>
@@ -113,7 +158,7 @@ export function BackendOutputPane({
           <button
             type="button"
             onClick={onClear}
-            disabled={running || (!result && !errorMessage)}
+            disabled={running || (!result && !errorMessage && !awaitingInput)}
             title="Clear output"
             aria-label="Clear output"
             className="ui-transition inline-flex h-7 items-center gap-1 rounded-[4px] px-2 text-[12px] font-medium hover:bg-[var(--bg-surface-3)] disabled:opacity-45 disabled:cursor-not-allowed"
@@ -140,7 +185,147 @@ export function BackendOutputPane({
         className="flex-1 min-h-0 overflow-auto p-4 font-mono text-[13px] leading-[1.6]"
         aria-live="polite"
       >
-        {running ? (
+        {awaitingInput ? (
+          inputPrompts.length > 0 ? (
+            <div className="space-y-3">
+              <div className="text-[12px]" style={{ color: 'var(--text-muted)' }}>
+                Enter input for <span style={{ color: 'var(--text-secondary)' }}>{filename}</span> ({stepIndex + 1}/{inputPrompts.length})
+              </div>
+
+              <div
+                className="space-y-2 rounded-[8px] p-3"
+                style={{
+                  backgroundColor: 'var(--bg-surface-2)',
+                  border: '1px solid var(--border-subtle)',
+                }}
+              >
+                {answers.map((ans, idx) => (
+                  <div key={idx} className="whitespace-pre-wrap break-words">
+                    <span style={{ color: 'var(--text-secondary)' }}>{inputPrompts[idx]}</span>
+                    <span style={{ color: 'var(--status-success)' }}>{ans}</span>
+                  </div>
+                ))}
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <label
+                    htmlFor="inline-stdin-prompt"
+                    className="shrink-0 whitespace-pre"
+                    style={{ color: 'var(--accent-text)' }}
+                  >
+                    {inputPrompts[stepIndex]}
+                  </label>
+                  <input
+                    id="inline-stdin-prompt"
+                    type="text"
+                    value={currentLine}
+                    autoFocus
+                    onChange={(e) => setCurrentLine(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        advancePromptStep();
+                      } else if (e.key === 'Escape') {
+                        e.preventDefault();
+                        onCancelInput();
+                      }
+                    }}
+                    placeholder="Type value and press Enter"
+                    className="h-8 min-w-[160px] flex-1 rounded-[5px] px-2.5 font-mono text-[13px]"
+                    style={{
+                      backgroundColor: 'var(--bg-surface-1)',
+                      color: 'var(--text-primary)',
+                      border: '1px solid var(--accent)',
+                    }}
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={advancePromptStep}
+                  className="ui-transition inline-flex h-8 items-center gap-1.5 rounded-[6px] px-3 text-[12px] font-medium"
+                  style={{
+                    backgroundColor: 'var(--accent)',
+                    color: 'var(--accent-on-solid)',
+                  }}
+                >
+                  <CornerDownLeft width={13} height={13} />
+                  <span>{stepIndex + 1 < inputPrompts.length ? 'Next' : 'Run'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onCancelInput}
+                  className="ui-transition inline-flex h-8 items-center rounded-[6px] px-3 text-[12px] font-medium hover:bg-[var(--bg-surface-3)]"
+                  style={{
+                    backgroundColor: 'var(--bg-surface-2)',
+                    color: 'var(--text-secondary)',
+                    border: '1px solid var(--border-subtle)',
+                  }}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <div className="text-[12px]" style={{ color: 'var(--text-secondary)' }}>
+                Program expects input ({filename}). Press Enter to run, Shift+Enter for a new line.
+              </div>
+
+              <textarea
+                rows={3}
+                value={freeInput}
+                autoFocus
+                aria-label="Program input"
+                onChange={(e) => setFreeInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    submitFreeInput();
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    onCancelInput();
+                  }
+                }}
+                placeholder="Type input value(s)..."
+                className="w-full resize-y rounded-[6px] p-3 font-mono text-[13px] leading-[1.5]"
+                style={{
+                  backgroundColor: 'var(--bg-surface-2)',
+                  color: 'var(--text-primary)',
+                  border: '1px solid var(--accent)',
+                }}
+              />
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={submitFreeInput}
+                  className="ui-transition inline-flex h-8 items-center gap-1.5 rounded-[6px] px-3 text-[12px] font-medium"
+                  style={{
+                    backgroundColor: 'var(--accent)',
+                    color: 'var(--accent-on-solid)',
+                  }}
+                >
+                  <Play width={12} height={12} />
+                  <span>Run</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onCancelInput}
+                  className="ui-transition inline-flex h-8 items-center rounded-[6px] px-3 text-[12px] font-medium hover:bg-[var(--bg-surface-3)]"
+                  style={{
+                    backgroundColor: 'var(--bg-surface-2)',
+                    color: 'var(--text-secondary)',
+                    border: '1px solid var(--border-subtle)',
+                  }}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )
+        ) : running ? (
           <p style={{ color: 'var(--text-muted)' }}>Executing on {runtimeLabel} sandbox...</p>
         ) : errorMessage ? (
           <pre
@@ -155,6 +340,42 @@ export function BackendOutputPane({
           </pre>
         ) : result ? (
           <div className="space-y-3">
+            {lastRanFilename && lastRanFilename !== filename && (
+              <div
+                className="rounded-[4px] px-2.5 py-1 text-[11px]"
+                style={{
+                  backgroundColor: 'var(--bg-surface-2)',
+                  color: 'var(--text-muted)',
+                  border: '1px solid var(--border-subtle)',
+                }}
+              >
+                Output from <span className="font-mono">{lastRanFilename}</span>
+              </div>
+            )}
+
+            {lastUsedStdin && lastUsedStdin.trim().length > 0 && (
+              <div
+                className="rounded-[6px] px-3 py-2 text-[12px]"
+                style={{
+                  backgroundColor: 'var(--bg-surface-2)',
+                  border: '1px solid var(--border-subtle)',
+                }}
+              >
+                <div
+                  className="mb-0.5 text-[10px] font-semibold uppercase tracking-[0.04em]"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  Input
+                </div>
+                <pre
+                  className="m-0 whitespace-pre-wrap break-words"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  {lastUsedStdin.trimEnd()}
+                </pre>
+              </div>
+            )}
+
             {result.compileOutput && (
               <div>
                 <div
@@ -202,6 +423,23 @@ export function BackendOutputPane({
               </div>
             )}
 
+            {showInputRerun && (
+              <div>
+                <button
+                  type="button"
+                  onClick={onRequestInputRerun}
+                  className="ui-transition inline-flex h-8 items-center gap-1.5 rounded-[6px] px-3 text-[12px] font-medium"
+                  style={{
+                    backgroundColor: 'var(--accent)',
+                    color: 'var(--accent-on-solid)',
+                  }}
+                >
+                  <Play width={12} height={12} />
+                  <span>Provide Input & Re-run</span>
+                </button>
+              </div>
+            )}
+
             {!hasOutput && (
               <p style={{ color: 'var(--text-muted)' }}>
                 {result.ok
@@ -212,38 +450,10 @@ export function BackendOutputPane({
           </div>
         ) : (
           <p style={{ color: 'var(--text-muted)' }}>
-            Click Run or press Ctrl+Enter to execute <span style={{ color: 'var(--text-secondary)' }}>{filename}</span> ({runtimeLabel}).
+            Click Run or press Ctrl+Enter to execute{' '}
+            <span style={{ color: 'var(--text-secondary)' }}>{filename}</span> ({runtimeLabel}).
           </p>
         )}
-      </div>
-
-      <div
-        className="shrink-0 p-3"
-        style={{
-          backgroundColor: 'var(--bg-surface-2)',
-          borderTop: '1px solid var(--border-subtle)',
-        }}
-      >
-        <label
-          htmlFor="backend-stdin"
-          className="mb-1.5 block text-[11px] font-medium uppercase tracking-[0.04em]"
-          style={{ color: 'var(--text-muted)' }}
-        >
-          Input (stdin)
-        </label>
-        <textarea
-          id="backend-stdin"
-          rows={3}
-          value={stdin}
-          onChange={(e) => onStdinChange(e.target.value)}
-          placeholder="Optional program input (stdin)..."
-          className="w-full resize-none rounded-[6px] p-2.5 font-mono text-[12.5px] leading-[1.5]"
-          style={{
-            backgroundColor: 'var(--bg-surface-1)',
-            color: 'var(--text-primary)',
-            border: '1px solid var(--border-subtle)',
-          }}
-        />
       </div>
     </section>
   );

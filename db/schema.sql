@@ -16,6 +16,8 @@ create table if not exists pens (
   css text not null default '',
   js text not null default '',
   code text not null default '',
+  files jsonb,
+  folders jsonb,
   owner_key uuid not null,
   user_id uuid references users(id) on delete cascade,
   visibility text not null default 'public',

@@ -217,8 +217,23 @@ export function DashboardClient({ user, initialPens }: DashboardClientProps) {
                           border: '1px solid var(--border-subtle)',
                         }}
                       >
-                        <LanguageIcon panel={pen.language} size={12} />
-                        <span>{getBackendLanguage(pen.language).label}</span>
+                        {pen.files.length > 1 ? (
+                          <>
+                            <span className="flex items-center gap-0.5">
+                              {Array.from(new Set(pen.files.map((f) => f.language)))
+                                .slice(0, 3)
+                                .map((lang) => (
+                                  <LanguageIcon key={lang} panel={lang} size={12} />
+                                ))}
+                            </span>
+                            <span>{pen.files.length} files</span>
+                          </>
+                        ) : (
+                          <>
+                            <LanguageIcon panel={pen.language} size={12} />
+                            <span>{getBackendLanguage(pen.language).label}</span>
+                          </>
+                        )}
                       </span>
                     ) : (
                       <span
