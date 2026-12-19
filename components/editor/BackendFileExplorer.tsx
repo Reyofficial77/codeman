@@ -373,7 +373,7 @@ export function BackendFileExplorer({
       }}
     >
       <div
-        className="flex h-9 shrink-0 items-center justify-between gap-1 px-2.5"
+        className="flex h-10 shrink-0 items-center justify-between gap-1 px-2.5"
         style={{
           backgroundColor: 'var(--bg-surface-2)',
           borderBottom: '1px solid var(--border-subtle)',

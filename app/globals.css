@@ -153,6 +153,13 @@ button:not(:disabled),
   user-select: none;
 }
 
+.cm-host .cm-editor .cm-lineNumbers .cm-gutterElement {
+  min-width: 44px;
+  padding: 0 10px;
+  text-align: center;
+  line-height: inherit;
+}
+
 .cm-host .cm-activeLine {
   background-color: var(--bg-surface-2);
 }

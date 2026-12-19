@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   expandCssAtCursor,
   expandHtmlAtCursor,
+  generateLoremIpsum,
   getCssCompletions,
   getDocumentWordCompletions,
   getHtmlCompletions,
@@ -163,5 +164,42 @@ describe('emmet', () => {
 
     const alreadyComplete = '<h1>Hello</h1>\n<p>Hello';
     expect(getDocumentWordCompletions(alreadyComplete, alreadyComplete.length)).toBeNull();
+  });
+
+  it('expands and suggests lorem ipsum Emmet abbreviations', () => {
+    const lorem30 = expandHtmlAtCursor('lorem', 5, 0);
+    expect(lorem30).not.toBeNull();
+    expect(lorem30?.text.startsWith('Lorem ipsum')).toBe(true);
+    expect(lorem30?.text.split(/\s+/)).toHaveLength(30);
+    expect(lorem30?.text.endsWith('.')).toBe(true);
+
+    const lorem5 = expandHtmlAtCursor('lorem5', 6, 0);
+    expect(lorem5?.text).toBe('Lorem ipsum dolor sit amet.');
+
+    const pLorem = expandHtmlAtCursor('p>lorem10', 9, 0);
+    expect(pLorem?.text).toBe(`<p>${generateLoremIpsum(10)}</p>`);
+
+    const listLorem = expandHtmlAtCursor('ul>li*3>lorem4', 14, 0);
+    expect(listLorem?.text).toBe(
+      [
+        '<ul>',
+        `  <li>${generateLoremIpsum(4)}</li>`,
+        `  <li>${generateLoremIpsum(4)}</li>`,
+        `  <li>${generateLoremIpsum(4)}</li>`,
+        '</ul>',
+      ].join('\n')
+    );
+
+    const lorSug = getHtmlCompletions('lor', 3, 0);
+    expect(lorSug?.options.find((o) => o.label === 'lorem')).toMatchObject({
+      label: 'lorem',
+      type: 'snippet',
+      isEmmetSnippet: true,
+    });
+
+    const lorem12Sug = getHtmlCompletions('lorem12', 7, 0);
+    expect(lorem12Sug?.filter).toBe(false);
+    expect(lorem12Sug?.options[0]?.label).toBe('lorem12');
+    expect(lorem12Sug?.options[0]?.insertText.split(/\s+/)).toHaveLength(12);
   });
 });

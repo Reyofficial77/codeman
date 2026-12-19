@@ -48,7 +48,7 @@ export default async function EditorPage({
         initialJs=""
         initialCode=""
         initialUser={publicUser}
-        initialLayout={initialLayout}
+        initialLayout={params.layout !== undefined ? initialLayout : 'top'}
         initialEditors={initialEditors}
       />
     );

@@ -23,7 +23,7 @@ import {
   type CompletionResult,
 } from '@codemirror/autocomplete';
 import { searchKeymap } from '@codemirror/search';
-import { bracketMatching, syntaxHighlighting } from '@codemirror/language';
+import { bracketMatching, syntaxHighlighting, syntaxTree } from '@codemirror/language';
 import { html as htmlLang, htmlCompletionSource } from '@codemirror/lang-html';
 import { css as cssLang, cssLanguage } from '@codemirror/lang-css';
 import { javascript as jsLang } from '@codemirror/lang-javascript';
@@ -33,6 +33,11 @@ import { cpp as cppLang } from '@codemirror/lang-cpp';
 import { go as goLang } from '@codemirror/lang-go';
 import { rust as rustLang } from '@codemirror/lang-rust';
 import { php as phpLang } from '@codemirror/lang-php';
+import {
+  getCodeCompletionLabels,
+  getCodeCompletions,
+  type CodeCompletionItem,
+} from '@/lib/code-completions';
 import {
   expandCssAtCursor,
   expandHtmlAtCursor,
@@ -72,6 +77,59 @@ function toCodeMirrorCompletions(items: MarkupSuggestion[]): Completion[] {
       });
     },
   }));
+}
+
+function toCodeMirrorCodeCompletions(items: CodeCompletionItem[]): Completion[] {
+  return items.map((item) => ({
+    label: item.label,
+    detail: item.detail,
+    type: item.type,
+    boost: item.boost,
+    apply: (view, completion) => {
+      view.dispatch({
+        changes: { from: item.from, to: item.to, insert: item.insertText },
+        selection: { anchor: item.from + item.cursorOffset },
+        annotations: pickedCompletion.of(completion),
+        scrollIntoView: true,
+      });
+    },
+  }));
+}
+
+function createCodeCompletionSource(language: EditorLanguage) {
+  return (context: CompletionContext): CompletionResult | null => {
+    if (!context.explicit) {
+      const node = syntaxTree(context.state).resolveInner(context.pos, -1);
+      if (/Comment|String/i.test(node.name)) {
+        return null;
+      }
+    }
+
+    const line = context.state.doc.lineAt(context.pos);
+    const col = context.pos - line.from;
+    const result = getCodeCompletions(language, line.text, col, line.from);
+    if (!result) return null;
+
+    return {
+      from: result.from,
+      filter: result.filter,
+      options: toCodeMirrorCodeCompletions(result.options),
+    };
+  };
+}
+
+function createEditorTheme(fontSize: number, theme: ThemeMode) {
+  return EditorView.theme(
+    {
+      '&': { fontSize: `${fontSize}px`, height: '100%' },
+      '.cm-lineNumbers .cm-gutterElement': {
+        minWidth: '44px',
+        padding: '0 10px',
+        textAlign: 'center',
+      },
+    },
+    { dark: theme === 'dark' }
+  );
 }
 
 function htmlMarkupCompletionSource(context: CompletionContext): CompletionResult | null {
@@ -117,14 +175,21 @@ function htmlMarkupCompletionSource(context: CompletionContext): CompletionResul
   };
 }
 
-function documentWordCompletionSource(context: CompletionContext): CompletionResult | null {
-  const docText = context.state.doc.toString();
-  const wordResult = getDocumentWordCompletions(docText, context.pos);
-  if (!wordResult) return null;
-  return {
-    from: wordResult.from,
-    filter: wordResult.filter,
-    options: toCodeMirrorCompletions(wordResult.options),
+function createDocumentWordCompletionSource(language: EditorLanguage) {
+  const excludedLabels = getCodeCompletionLabels(language);
+  return (context: CompletionContext): CompletionResult | null => {
+    const docText = context.state.doc.toString();
+    const wordResult = getDocumentWordCompletions(
+      docText,
+      context.pos,
+      excludedLabels.size > 0 ? excludedLabels : undefined
+    );
+    if (!wordResult) return null;
+    return {
+      from: wordResult.from,
+      filter: wordResult.filter,
+      options: toCodeMirrorCompletions(wordResult.options),
+    };
   };
 }
 
@@ -181,7 +246,10 @@ export async function formatCode(language: EditorLanguage, code: string): Promis
 
 function createLanguageExtension(language: EditorLanguage) {
   const docWords = EditorState.languageData.of(() => [
-    { autocomplete: documentWordCompletionSource },
+    { autocomplete: createDocumentWordCompletionSource(language) },
+  ]);
+  const codeCompletions = EditorState.languageData.of(() => [
+    { autocomplete: createCodeCompletionSource(language) },
   ]);
   switch (language) {
     case 'html':
@@ -194,22 +262,22 @@ function createLanguageExtension(language: EditorLanguage) {
       ];
     case 'js':
     case 'nodejs':
-      return [jsLang(), docWords];
+      return [jsLang(), codeCompletions, docWords];
     case 'typescript':
-      return [jsLang({ typescript: true }), docWords];
+      return [jsLang({ typescript: true }), codeCompletions, docWords];
     case 'python':
-      return [pythonLang(), docWords];
+      return [pythonLang(), codeCompletions, docWords];
     case 'java':
-      return [javaLang(), docWords];
+      return [javaLang(), codeCompletions, docWords];
     case 'cpp':
     case 'c':
-      return [cppLang(), docWords];
+      return [cppLang(), codeCompletions, docWords];
     case 'go':
-      return [goLang(), docWords];
+      return [goLang(), codeCompletions, docWords];
     case 'rust':
-      return [rustLang(), docWords];
+      return [rustLang(), codeCompletions, docWords];
     case 'php':
-      return [phpLang(), docWords];
+      return [phpLang(), codeCompletions, docWords];
   }
 }
 
@@ -266,14 +334,7 @@ export function CodeMirrorPanel({
         EditorState.tabSize.of(2),
         syntaxHighlighting(cmHighlightStyle),
         langExt,
-        themeCompartmentRef.current.of(
-          EditorView.theme(
-            {
-              '&': { fontSize: `${fontSize}px`, height: '100%' },
-            },
-            { dark: theme === 'dark' }
-          )
-        ),
+        themeCompartmentRef.current.of(createEditorTheme(fontSize, theme)),
         wrapCompartmentRef.current.of(wordWrap ? EditorView.lineWrapping : []),
         Prec.high(
           keymap.of([
@@ -365,14 +426,7 @@ export function CodeMirrorPanel({
     const view = viewRef.current;
     if (!view) return;
     view.dispatch({
-      effects: themeCompartmentRef.current.reconfigure(
-        EditorView.theme(
-          {
-            '&': { fontSize: `${fontSize}px`, height: '100%' },
-          },
-          { dark: theme === 'dark' }
-        )
-      ),
+      effects: themeCompartmentRef.current.reconfigure(createEditorTheme(fontSize, theme)),
     });
   }, [theme, fontSize]);
 

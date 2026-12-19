@@ -60,6 +60,11 @@ import { checkSyntax } from './syntax-check';
 const SETTINGS_KEY = 'codeman:settings';
 const OWNER_KEYS_STORAGE = 'codeman:ownerKeys';
 const SPLIT_RATIO_STORAGE = 'codeman:splitRatio';
+const BACKEND_SPLIT_RATIO_STORAGE = 'codeman:backendSplitRatio';
+const SIDEBAR_WIDTH_STORAGE = 'codeman:sidebarWidth';
+const DEFAULT_SIDEBAR_WIDTH = 220;
+const MIN_SIDEBAR_WIDTH = 150;
+const MAX_SIDEBAR_WIDTH = 480;
 
 const PANEL_TABS: ReadonlyArray<{ key: PanelKey; label: string }> = [
   { key: 'html', label: 'HTML' },
@@ -186,8 +191,10 @@ export function WorkspaceShell({
   const [activeCodeTab, setActiveCodeTab] = useState<PanelKey>(defaultCodeTab);
   const [mobileTab, setMobileTab] = useState<MobileTab>(defaultCodeTab);
   const [editorFullscreen, setEditorFullscreen] = useState(false);
-  const [splitRatio, setSplitRatio] = useState<number>(50);
+  const [splitRatio, setSplitRatio] = useState<number>(isBackend ? 65 : 50);
   const [draggingSplit, setDraggingSplit] = useState(false);
+  const [sidebarWidth, setSidebarWidth] = useState<number>(DEFAULT_SIDEBAR_WIDTH);
+  const [draggingSidebar, setDraggingSidebar] = useState(false);
 
   const [formatting, setFormatting] = useState(false);
   const [errorPopoverOpen, setErrorPopoverOpen] = useState(false);
@@ -254,9 +261,15 @@ export function WorkspaceShell({
     return dups;
   }, [openFiles]);
 
+  const outerMainRef = useRef<HTMLDivElement | null>(null);
   const mainRef = useRef<HTMLDivElement | null>(null);
+  const splitRatioRef = useRef<number>(isBackend ? 65 : 50);
+  const sidebarWidthRef = useRef<number>(DEFAULT_SIDEBAR_WIDTH);
   const hasHydratedCodeChangeRef = useRef(false);
   const hasMountedAutoSaveRef = useRef(false);
+
+  splitRatioRef.current = splitRatio;
+  sidebarWidthRef.current = sidebarWidth;
 
   const htmlSyntaxError = useMemo(() => (isBackend ? null : checkSyntax('html', html)), [isBackend, html]);
   const cssSyntaxError = useMemo(() => (isBackend ? null : checkSyntax('css', css)), [isBackend, css]);
@@ -294,11 +307,21 @@ export function WorkspaceShell({
         setSettings(next);
         document.documentElement.setAttribute('data-theme', next.theme);
       }
-      const rawRatio = localStorage.getItem(SPLIT_RATIO_STORAGE);
+      const ratioStorageKey = isBackend ? BACKEND_SPLIT_RATIO_STORAGE : SPLIT_RATIO_STORAGE;
+      const rawRatio = localStorage.getItem(ratioStorageKey);
       if (rawRatio) {
         const num = Number(rawRatio);
         if (Number.isFinite(num) && num >= 20 && num <= 80) {
           setSplitRatio(num);
+          splitRatioRef.current = num;
+        }
+      }
+      const rawSidebarWidth = localStorage.getItem(SIDEBAR_WIDTH_STORAGE);
+      if (rawSidebarWidth) {
+        const width = Number(rawSidebarWidth);
+        if (Number.isFinite(width) && width >= MIN_SIDEBAR_WIDTH && width <= MAX_SIDEBAR_WIDTH) {
+          setSidebarWidth(width);
+          sidebarWidthRef.current = width;
         }
       }
       const keys = readOwnerKeys();
@@ -311,7 +334,7 @@ export function WorkspaceShell({
     } finally {
       setSettingsLoaded(true);
     }
-  }, [initialUser]);
+  }, [initialUser, isBackend]);
 
   const updateSettings = useCallback((patch: Partial<EditorSettings>) => {
     setSettings((prev) => {
@@ -662,7 +685,7 @@ export function WorkspaceShell({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isBackend, awaitingInput, performSave, rebuildPreview, handleRunBackend, selectCodeTab]);
 
-  // Drag resizer logic.
+  // Drag resizer logic (editor vs preview/terminal).
   useEffect(() => {
     if (!draggingSplit) return;
     function onPointerMove(event: PointerEvent) {
@@ -678,23 +701,58 @@ export function WorkspaceShell({
         ratio = ((event.clientX - rect.left) / rect.width) * 100;
       }
       const clamped = Math.min(80, Math.max(20, Math.round(ratio * 10) / 10));
+      splitRatioRef.current = clamped;
       setSplitRatio(clamped);
     }
     function onPointerUp() {
       setDraggingSplit(false);
       try {
-        localStorage.setItem(SPLIT_RATIO_STORAGE, String(splitRatio));
+        const storageKey = isBackend ? BACKEND_SPLIT_RATIO_STORAGE : SPLIT_RATIO_STORAGE;
+        localStorage.setItem(storageKey, String(splitRatioRef.current));
       } catch {
         // Ignore storage error.
       }
     }
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
     return () => {
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
     };
-  }, [draggingSplit, layout, splitRatio]);
+  }, [draggingSplit, layout, isBackend]);
+
+  // Drag resizer logic (backend sidebar width).
+  useEffect(() => {
+    if (!draggingSidebar) return;
+    function onPointerMove(event: PointerEvent) {
+      const outer = outerMainRef.current;
+      if (!outer) return;
+      const rect = outer.getBoundingClientRect();
+      const maxAllowed = Math.min(MAX_SIDEBAR_WIDTH, Math.max(MIN_SIDEBAR_WIDTH, rect.width - 320));
+      const rawWidth = event.clientX - rect.left;
+      const clamped = Math.min(maxAllowed, Math.max(MIN_SIDEBAR_WIDTH, Math.round(rawWidth)));
+      sidebarWidthRef.current = clamped;
+      setSidebarWidth(clamped);
+    }
+    function onPointerUp() {
+      setDraggingSidebar(false);
+      try {
+        localStorage.setItem(SIDEBAR_WIDTH_STORAGE, String(sidebarWidthRef.current));
+      } catch {
+        // Ignore storage error.
+      }
+    }
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
+    };
+  }, [draggingSidebar]);
 
   async function handleFormatActiveTab() {
     if (formatting) return;
@@ -956,7 +1014,9 @@ export function WorkspaceShell({
 
   return (
     <div
-      className="flex h-dvh w-full flex-col overflow-hidden"
+      className={`flex h-dvh w-full flex-col overflow-hidden ${
+        draggingSidebar || draggingSplit ? 'select-none' : ''
+      }`}
       style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-primary)' }}
     >
       <TopBar
@@ -1149,24 +1209,21 @@ export function WorkspaceShell({
         </nav>
       )}
 
-      <main
-        ref={mainRef}
-        className={`relative flex min-h-0 flex-1 overflow-hidden ${
-          isTopLayout ? 'flex-col' : 'flex-col md:flex-row'
-        }`}
-      >
-        {/* Single Tabbed Editor Pane */}
-        <section
-          aria-label="Code editor"
-          style={{
-            flexBasis: editorFullscreen ? '100%' : `${splitRatio}%`,
-            backgroundColor: 'var(--bg-surface-1)',
-            border: '1px solid var(--border-subtle)',
-          }}
-          className={`${editorOrderClass} ${
-            mobileTab === 'result' && !editorFullscreen ? 'hidden md:flex' : 'flex'
-          } min-h-0 min-w-0 shrink-0 flex-1 md:flex-initial flex-col overflow-hidden`}
-        >
+      {(() => {
+        const editorAndOutput = (
+          <>
+            {/* Single Tabbed Editor Pane */}
+            <section
+              aria-label="Code editor"
+              style={{
+                flexBasis: editorFullscreen ? '100%' : `${splitRatio}%`,
+                backgroundColor: 'var(--bg-surface-1)',
+                border: '1px solid var(--border-subtle)',
+              }}
+              className={`${editorOrderClass} ${
+                mobileTab === 'result' && !editorFullscreen ? 'hidden md:flex' : 'flex'
+              } min-h-0 min-w-0 shrink-0 flex-1 md:flex-initial flex-col overflow-hidden`}
+            >
           {/* Unified Tab Bar with Language Logos on Left */}
           <div
             className="flex h-10 shrink-0 items-center justify-between gap-1 select-none"
@@ -1480,94 +1537,30 @@ export function WorkspaceShell({
           {/* Mounted CodeMirror Instances (never unmounted on tab/layout switch) */}
           <div className="relative flex min-h-0 flex-1 overflow-hidden">
             {isBackend ? (
-              <>
-                {explorerOpen && (
-                  <div
-                    className="hidden md:flex w-[215px] shrink-0 overflow-hidden"
-                    style={{ borderRight: '1px solid var(--border-subtle)' }}
-                  >
-                    <BackendFileExplorer
-                      files={backendFiles}
-                      folders={backendFolders}
-                      activeFileId={activeFile?.id ?? ''}
-                      selectedFolder={selectedFolder}
-                      defaultLanguage={backendLanguage}
-                      onSelectFolder={setSelectedFolder}
-                      onSelectFile={openBackendFile}
-                      onAddFile={handleAddBackendFile}
-                      onAddFolder={handleAddBackendFolder}
-                      onRenameFile={handleRenameBackendFile}
-                      onRenameFolder={handleRenameBackendFolder}
-                      onDeleteFile={handleDeleteBackendFile}
-                      onDeleteFolder={handleDeleteBackendFolder}
-                      errorMessage={fileError}
-                      onClearError={() => setFileError(null)}
-                    />
-                  </div>
-                )}
-
-                {mobileExplorerOpen && (
-                  <div
-                    className="fixed inset-0 z-40 flex md:hidden"
-                    style={{ backgroundColor: 'var(--overlay-scrim)' }}
-                    onMouseDown={(e) => {
-                      if (e.target === e.currentTarget) setMobileExplorerOpen(false);
-                    }}
-                  >
+              <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+                {openFiles.map((file) => {
+                  const isVisible = activeFile?.id === file.id;
+                  return (
                     <div
-                      className="flex h-full w-64 max-w-[85vw] flex-col overflow-hidden"
-                      style={{
-                        backgroundColor: 'var(--bg-surface-1)',
-                        borderRight: '1px solid var(--border-strong)',
-                        boxShadow: 'var(--shadow-level-2)',
-                      }}
+                      key={`${file.id}-${file.language}`}
+                      className={`${isVisible ? 'flex' : 'hidden'} min-h-0 min-w-0 flex-1`}
                     >
-                      <BackendFileExplorer
-                        files={backendFiles}
-                        folders={backendFolders}
-                        activeFileId={activeFile?.id ?? ''}
-                        selectedFolder={selectedFolder}
-                        defaultLanguage={backendLanguage}
-                        onSelectFolder={setSelectedFolder}
-                        onSelectFile={openBackendFile}
-                        onAddFile={handleAddBackendFile}
-                        onAddFolder={handleAddBackendFolder}
-                        onRenameFile={handleRenameBackendFile}
-                        onRenameFolder={handleRenameBackendFolder}
-                        onDeleteFile={handleDeleteBackendFile}
-                        onDeleteFolder={handleDeleteBackendFolder}
-                        errorMessage={fileError}
-                        onClearError={() => setFileError(null)}
+                      <CodeMirrorPanel
+                        language={file.language}
+                        value={file.content}
+                        onChange={(nextVal) => updateBackendFileContent(file.id, nextVal)}
+                        theme={settings.theme}
+                        wordWrap={settings.wordWrap}
+                        fontSize={settings.fontSize}
+                        isVisible={isVisible}
+                        onFocusPanel={() => setActiveFileId(file.id)}
+                        onSaveShortcut={() => void performSave(false)}
+                        onRunShortcut={() => void handleRunBackend()}
                       />
                     </div>
-                  </div>
-                )}
-
-                <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
-                  {openFiles.map((file) => {
-                    const isVisible = activeFile?.id === file.id;
-                    return (
-                      <div
-                        key={`${file.id}-${file.language}`}
-                        className={`${isVisible ? 'flex' : 'hidden'} min-h-0 min-w-0 flex-1`}
-                      >
-                        <CodeMirrorPanel
-                          language={file.language}
-                          value={file.content}
-                          onChange={(nextVal) => updateBackendFileContent(file.id, nextVal)}
-                          theme={settings.theme}
-                          wordWrap={settings.wordWrap}
-                          fontSize={settings.fontSize}
-                          isVisible={isVisible}
-                          onFocusPanel={() => setActiveFileId(file.id)}
-                          onSaveShortcut={() => void performSave(false)}
-                          onRunShortcut={() => void handleRunBackend()}
-                        />
-                      </div>
-                    );
-                  })}
-                </div>
-              </>
+                  );
+                })}
+              </div>
             ) : (
               PANEL_TABS.map(({ key }) => {
                 const isVisible = activeCodeTab === key;
@@ -1684,7 +1677,159 @@ export function WorkspaceShell({
             />
           )}
         </div>
-      </main>
+          </>
+        );
+
+        if (isBackend) {
+          return (
+            <main
+              ref={outerMainRef}
+              className="relative flex min-h-0 flex-1 flex-row overflow-hidden"
+            >
+              {explorerOpen && !editorFullscreen && (
+                <>
+                  <div
+                    className="hidden md:flex h-full shrink-0 overflow-hidden"
+                    style={{
+                      width: `${sidebarWidth}px`,
+                      borderRight: '1px solid var(--border-subtle)',
+                    }}
+                  >
+                    <BackendFileExplorer
+                      files={backendFiles}
+                      folders={backendFolders}
+                      activeFileId={activeFile?.id ?? ''}
+                      selectedFolder={selectedFolder}
+                      defaultLanguage={backendLanguage}
+                      onSelectFolder={setSelectedFolder}
+                      onSelectFile={openBackendFile}
+                      onAddFile={handleAddBackendFile}
+                      onAddFolder={handleAddBackendFolder}
+                      onRenameFile={handleRenameBackendFile}
+                      onRenameFolder={handleRenameBackendFolder}
+                      onDeleteFile={handleDeleteBackendFile}
+                      onDeleteFolder={handleDeleteBackendFolder}
+                      errorMessage={fileError}
+                      onClearError={() => setFileError(null)}
+                    />
+                  </div>
+                  <div
+                    role="separator"
+                    tabIndex={0}
+                    aria-label="Resize files sidebar"
+                    aria-orientation="vertical"
+                    aria-valuemin={MIN_SIDEBAR_WIDTH}
+                    aria-valuemax={MAX_SIDEBAR_WIDTH}
+                    aria-valuenow={Math.round(sidebarWidth)}
+                    onPointerDown={() => setDraggingSidebar(true)}
+                    onDoubleClick={() => {
+                      setSidebarWidth(DEFAULT_SIDEBAR_WIDTH);
+                      sidebarWidthRef.current = DEFAULT_SIDEBAR_WIDTH;
+                      try {
+                        localStorage.setItem(
+                          SIDEBAR_WIDTH_STORAGE,
+                          String(DEFAULT_SIDEBAR_WIDTH)
+                        );
+                      } catch {
+                        // Ignore storage error.
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'ArrowLeft') {
+                        e.preventDefault();
+                        const next = Math.max(MIN_SIDEBAR_WIDTH, sidebarWidthRef.current - 12);
+                        sidebarWidthRef.current = next;
+                        setSidebarWidth(next);
+                        try {
+                          localStorage.setItem(SIDEBAR_WIDTH_STORAGE, String(next));
+                        } catch {
+                          // Ignore storage error.
+                        }
+                      } else if (e.key === 'ArrowRight') {
+                        e.preventDefault();
+                        const next = Math.min(MAX_SIDEBAR_WIDTH, sidebarWidthRef.current + 12);
+                        sidebarWidthRef.current = next;
+                        setSidebarWidth(next);
+                        try {
+                          localStorage.setItem(SIDEBAR_WIDTH_STORAGE, String(next));
+                        } catch {
+                          // Ignore storage error.
+                        }
+                      }
+                    }}
+                    className="hidden md:flex relative w-1.5 -ml-[3px] z-10 h-full shrink-0 cursor-col-resize items-center justify-center group"
+                  >
+                    <span
+                      className="block h-full w-px group-hover:w-[2px] group-hover:bg-[var(--accent)]"
+                      style={{
+                        backgroundColor: draggingSidebar ? 'var(--accent)' : 'transparent',
+                        width: draggingSidebar ? '2px' : undefined,
+                      }}
+                    />
+                  </div>
+                </>
+              )}
+
+              {mobileExplorerOpen && (
+                <div
+                  className="fixed inset-0 z-40 flex md:hidden"
+                  style={{ backgroundColor: 'var(--overlay-scrim)' }}
+                  onMouseDown={(e) => {
+                    if (e.target === e.currentTarget) setMobileExplorerOpen(false);
+                  }}
+                >
+                  <div
+                    className="flex h-full w-64 max-w-[85vw] flex-col overflow-hidden"
+                    style={{
+                      backgroundColor: 'var(--bg-surface-1)',
+                      borderRight: '1px solid var(--border-strong)',
+                      boxShadow: 'var(--shadow-level-2)',
+                    }}
+                  >
+                    <BackendFileExplorer
+                      files={backendFiles}
+                      folders={backendFolders}
+                      activeFileId={activeFile?.id ?? ''}
+                      selectedFolder={selectedFolder}
+                      defaultLanguage={backendLanguage}
+                      onSelectFolder={setSelectedFolder}
+                      onSelectFile={openBackendFile}
+                      onAddFile={handleAddBackendFile}
+                      onAddFolder={handleAddBackendFolder}
+                      onRenameFile={handleRenameBackendFile}
+                      onRenameFolder={handleRenameBackendFolder}
+                      onDeleteFile={handleDeleteBackendFile}
+                      onDeleteFolder={handleDeleteBackendFolder}
+                      errorMessage={fileError}
+                      onClearError={() => setFileError(null)}
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div
+                ref={mainRef}
+                className={`relative flex min-h-0 min-w-0 flex-1 overflow-hidden ${
+                  isTopLayout ? 'flex-col' : 'flex-col md:flex-row'
+                }`}
+              >
+                {editorAndOutput}
+              </div>
+            </main>
+          );
+        }
+
+        return (
+          <main
+            ref={mainRef}
+            className={`relative flex min-h-0 flex-1 overflow-hidden ${
+              isTopLayout ? 'flex-col' : 'flex-col md:flex-row'
+            }`}
+          >
+            {editorAndOutput}
+          </main>
+        );
+      })()}
 
       <StatusFooter
         activity={activity}

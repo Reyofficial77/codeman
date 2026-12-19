@@ -251,6 +251,70 @@ interface EmmetNode {
 
 const CURSOR_MARKER = '__CM_EMMET_CURSOR__';
 
+const LOREM_WORDS: readonly string[] = [
+  'lorem', 'ipsum', 'dolor', 'sit', 'amet', 'consectetur', 'adipiscing', 'elit',
+  'sed', 'do', 'eiusmod', 'tempor', 'incididunt', 'ut', 'labore', 'et', 'dolore',
+  'magna', 'aliqua', 'enim', 'ad', 'minim', 'veniam', 'quis', 'nostrud',
+  'exercitation', 'ullamco', 'laboris', 'nisi', 'aliquip', 'ex', 'ea', 'commodo',
+  'consequat', 'duis', 'aute', 'irure', 'in', 'reprehenderit', 'voluptate',
+  'velit', 'esse', 'cillum', 'fugiat', 'nulla', 'pariatur', 'excepteur', 'sint',
+  'occaecat', 'cupidatat', 'non', 'proident', 'sunt', 'culpa', 'qui', 'officia',
+  'deserunt', 'mollit', 'anim', 'id', 'est', 'laborum',
+];
+
+export function generateLoremIpsum(wordCount = 30): string {
+  const count = Math.min(500, Math.max(1, Math.floor(wordCount)));
+  const out: string[] = [];
+  let capitalizeNext = true;
+
+  for (let i = 0; i < count; i++) {
+    let word = LOREM_WORDS[i % LOREM_WORDS.length];
+    if (capitalizeNext) {
+      word = word.charAt(0).toUpperCase() + word.slice(1);
+      capitalizeNext = false;
+    }
+
+    const isLast = i === count - 1;
+    if (!isLast && i > 4) {
+      if ((i + 1) % 12 === 0) {
+        word += '.';
+        capitalizeNext = true;
+      } else if ((i + 1) % 6 === 0 && count - i > 2) {
+        word += ',';
+      }
+    }
+
+    out.push(word);
+  }
+
+  let result = out.join(' ');
+  result = result.replace(/,$/, '');
+  if (!result.endsWith('.')) {
+    result += '.';
+  }
+  return result;
+}
+
+function parseLoremToken(token: string): number | null {
+  const match = /^lorem(\d*)$/i.exec(token);
+  if (!match) return null;
+  if (!match[1]) return 30;
+  const parsed = parseInt(match[1], 10);
+  if (!Number.isFinite(parsed) || parsed <= 0) return null;
+  return Math.min(500, parsed);
+}
+
+function isLoremNode(node: EmmetNode): boolean {
+  return (
+    !node.isGroup &&
+    node.id === null &&
+    node.classes.length === 0 &&
+    node.attrs.length === 0 &&
+    node.children.length === 0 &&
+    parseLoremToken(node.tag) !== null
+  );
+}
+
 function extractEmmetToken(before: string): { start: number; token: string } | null {
   let i = before.length - 1;
   let braceDepth = 0;
@@ -624,6 +688,12 @@ function renderNodes(
         continue;
       }
 
+      if (isLoremNode(node)) {
+        const wordCount = parseLoremToken(node.tag) ?? 30;
+        lines.push(`${linePrefix}${generateLoremIpsum(wordCount)}`);
+        continue;
+      }
+
       const tag = node.tag.toLowerCase();
       const attrsStr = buildAttributesString(node, copy, cursorPlaced);
 
@@ -645,8 +715,8 @@ function renderNodes(
         node.children.length === 1 &&
         node.children[0].count === 1 &&
         node.children[0].children.length === 0 &&
-        INLINE_TAGS.has(tag) &&
-        INLINE_TAGS.has(node.children[0].tag.toLowerCase());
+        (isLoremNode(node.children[0]) ||
+          (INLINE_TAGS.has(tag) && INLINE_TAGS.has(node.children[0].tag.toLowerCase())));
 
       if (singleInlineChild) {
         const inner = renderNodes(node.children, '', 0, cursorPlaced, true);
@@ -735,6 +805,17 @@ export function expandHtmlAtCursor(
 
   if (token === 'link:css') {
     const text = '<link rel="stylesheet" href="style.css">';
+    return {
+      from: lineFrom + start,
+      to: lineFrom + col,
+      text,
+      cursorOffset: text.length,
+    };
+  }
+
+  const loremCount = parseLoremToken(token);
+  if (loremCount !== null) {
+    const text = generateLoremIpsum(loremCount);
     return {
       from: lineFrom + start,
       to: lineFrom + col,
@@ -836,7 +917,8 @@ export function getHtmlCompletions(
   const extracted = extractEmmetToken(before);
   if (extracted) {
     const { token } = extracted;
-    if (token === '!' || token === 'link:css' || /[>+^*.\[\]{}():#]/.test(token)) {
+    const loremDigits = /^lorem\d+$/i.test(token) && parseLoremToken(token) !== null;
+    if (token === '!' || token === 'link:css' || loremDigits || /[>+^*.\[\]{}():#]/.test(token)) {
       const exp = expandHtmlAtCursor(lineText, col, lineFrom);
       if (exp) {
         return {
@@ -885,6 +967,21 @@ export function getHtmlCompletions(
       cursorOffset: isVoid ? insertText.length : openPart.length,
       boost,
       type: 'keyword',
+    });
+  }
+
+  if ('lorem'.startsWith(prefix)) {
+    const text = generateLoremIpsum(30);
+    options.push({
+      label: 'lorem',
+      detail: 'Lorem ipsum (30 words)',
+      from,
+      to,
+      insertText: text,
+      cursorOffset: text.length,
+      boost: prefix === 'lorem' ? 60 : 12,
+      type: 'snippet',
+      isEmmetSnippet: true,
     });
   }
 

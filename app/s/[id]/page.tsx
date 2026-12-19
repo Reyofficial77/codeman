@@ -87,7 +87,7 @@ export default async function SavedPenPage({
       initialFolders={pen.folders}
       initialUser={session ? toPublicUser(session) : null}
       initialOwnerUserId={pen.userId}
-      initialLayout={initialLayout}
+      initialLayout={pen.kind === 'backend' && query.layout === undefined ? 'top' : initialLayout}
       initialEditors={initialEditors}
       initialTab={initialTab}
     />
