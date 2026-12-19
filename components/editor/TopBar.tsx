@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
+  LayoutGrid,
   LayoutPanelLeft,
   LayoutPanelTop,
   PanelRight,
@@ -252,6 +253,21 @@ export function TopBar({
           })}
         </div>
 
+        <Link
+          href="/dashboard"
+          title="Dashboard — Manage your pens"
+          aria-label="Dashboard"
+          className="ui-transition inline-flex h-9 md:h-8 items-center gap-1.5 rounded-[6px] px-2.5 text-[13px] font-medium hover:bg-[var(--bg-surface-3)]"
+          style={{
+            backgroundColor: 'var(--bg-surface-2)',
+            color: 'var(--text-primary)',
+            border: '1px solid var(--border-subtle)',
+          }}
+        >
+          <LayoutGrid width={15} height={15} />
+          <span className="hidden xl:inline">Dashboard</span>
+        </Link>
+
         <button
           type="button"
           onClick={onNewPen}
@@ -395,7 +411,7 @@ export function TopBar({
                   className="ui-transition block rounded-[6px] px-2 py-1.5 text-[13px] hover:bg-[var(--bg-surface-3)]"
                   style={{ color: 'var(--text-primary)' }}
                 >
-                  Your Pens
+                  Dashboard
                 </Link>
 
                 {hasClaimablePens && (

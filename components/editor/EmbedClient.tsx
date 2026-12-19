@@ -108,7 +108,7 @@ export function EmbedClient({
           </div>
 
           <Link
-            href={`/s/${penId}`}
+            href={`/c/${penId}`}
             target="_blank"
             rel="noreferrer"
             title={`Edit ${title} on CodeMan`}
@@ -179,7 +179,7 @@ export function EmbedClient({
         </div>
 
         <Link
-          href={`/s/${penId}`}
+          href={`/c/${penId}`}
           target="_blank"
           rel="noreferrer"
           title={`Edit ${title} on CodeMan`}

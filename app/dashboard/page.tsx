@@ -1,5 +1,4 @@
 import React from 'react';
-import { redirect } from 'next/navigation';
 import { toPublicUser } from '@/lib/auth';
 import { listPensByUserId } from '@/lib/db';
 import { getServerSession } from '@/lib/session-server';
@@ -10,7 +9,7 @@ export const dynamic = 'force-dynamic';
 export default async function DashboardPage() {
   const session = await getServerSession();
   if (!session) {
-    redirect('/login');
+    return <DashboardClient user={null} initialPens={[]} />;
   }
 
   const pens = await listPensByUserId(session.sub);

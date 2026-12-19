@@ -181,19 +181,19 @@ export function LandingPage({ user }: { user: PublicUser | null }) {
               {theme === 'dark' ? <Sun width={16} height={16} /> : <Moon width={16} height={16} />}
             </button>
 
-            {user ? (
-              <Link
-                href="/dashboard"
-                className="ui-transition hidden sm:inline-flex h-9 items-center rounded-[6px] px-3 text-[13px] font-medium hover:bg-[var(--bg-surface-3)]"
-                style={{
-                  backgroundColor: 'var(--bg-surface-2)',
-                  color: 'var(--text-primary)',
-                  border: '1px solid var(--border-subtle)',
-                }}
-              >
-                Your Pens
-              </Link>
-            ) : (
+            <Link
+              href="/dashboard"
+              className="ui-transition hidden sm:inline-flex h-9 items-center rounded-[6px] px-3 text-[13px] font-medium hover:bg-[var(--bg-surface-3)]"
+              style={{
+                backgroundColor: 'var(--bg-surface-2)',
+                color: 'var(--text-primary)',
+                border: '1px solid var(--border-subtle)',
+              }}
+            >
+              Dashboard
+            </Link>
+
+            {!user && (
               <Link
                 href="/login"
                 className="ui-transition hidden sm:inline-flex h-9 items-center rounded-[6px] px-3 text-[13px] font-medium hover:bg-[var(--bg-surface-3)]"
@@ -250,7 +250,7 @@ export function LandingPage({ user }: { user: PublicUser | null }) {
                 <ArrowRight width={15} height={15} aria-hidden="true" />
               </Link>
               <Link
-                href={user ? '/dashboard' : '/login'}
+                href="/dashboard"
                 className="ui-transition inline-flex h-11 md:h-10 items-center rounded-[6px] px-4 text-[13px] font-medium hover:bg-[var(--bg-surface-3)]"
                 style={{
                   backgroundColor: 'var(--bg-surface-2)',
@@ -258,8 +258,21 @@ export function LandingPage({ user }: { user: PublicUser | null }) {
                   border: '1px solid var(--border-subtle)',
                 }}
               >
-                {user ? 'Open Dashboard' : 'Sign In'}
+                Open Dashboard
               </Link>
+              {!user && (
+                <Link
+                  href="/login"
+                  className="ui-transition inline-flex h-11 md:h-10 items-center rounded-[6px] px-4 text-[13px] font-medium hover:bg-[var(--bg-surface-3)]"
+                  style={{
+                    backgroundColor: 'var(--bg-surface-2)',
+                    color: 'var(--text-primary)',
+                    border: '1px solid var(--border-subtle)',
+                  }}
+                >
+                  Sign In
+                </Link>
+              )}
             </div>
           </div>
 

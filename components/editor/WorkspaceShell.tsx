@@ -599,8 +599,8 @@ export function WorkspaceShell({
         setPenId(data.id);
         if (user) setOwnerUserId(user.id);
         setSaveStatus('saved');
-        setActivity(`Saved to /s/${data.id}`);
-        window.history.replaceState(null, '', `/s/${data.id}`);
+        setActivity(`Saved to /c/${data.id}`);
+        window.history.replaceState(null, '', `/c/${data.id}`);
       } catch {
         setSaveStatus('error');
         setBannerError({

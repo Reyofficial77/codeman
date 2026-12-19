@@ -218,7 +218,7 @@ export function NewPenChooserPage({ user }: { user: PublicUser | null }) {
           </button>
 
           <Link
-            href={user ? '/dashboard' : '/login'}
+            href="/dashboard"
             className="ui-transition inline-flex h-9 items-center rounded-[6px] px-3 text-[13px] font-medium hover:bg-[var(--bg-surface-3)]"
             style={{
               backgroundColor: 'var(--bg-surface-2)',
@@ -226,8 +226,22 @@ export function NewPenChooserPage({ user }: { user: PublicUser | null }) {
               border: '1px solid var(--border-subtle)',
             }}
           >
-            {user ? 'Your Pens' : 'Sign In'}
+            Dashboard
           </Link>
+
+          {!user && (
+            <Link
+              href="/login"
+              className="ui-transition inline-flex h-9 items-center rounded-[6px] px-3 text-[13px] font-medium hover:bg-[var(--bg-surface-3)]"
+              style={{
+                backgroundColor: 'var(--bg-surface-2)',
+                color: 'var(--text-primary)',
+                border: '1px solid var(--border-subtle)',
+              }}
+            >
+              Sign In
+            </Link>
+          )}
         </div>
       </header>
 
