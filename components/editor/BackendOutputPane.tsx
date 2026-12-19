@@ -1,8 +1,12 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
-import { CornerDownLeft, Play, Trash2 } from 'lucide-react';
-import { isLikelyStdinError } from '@/lib/stdin-detect';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Play, Trash2 } from 'lucide-react';
+import {
+  buildTerminalTranscript,
+  isLikelyStdinError,
+  type TerminalInputEntry,
+} from '@/lib/stdin-detect';
 import type { BackendRunResult } from '@/lib/types';
 
 interface BackendOutputPaneProps {
@@ -12,10 +16,10 @@ interface BackendOutputPaneProps {
   running: boolean;
   awaitingInput: boolean;
   inputPrompts: string[];
-  lastUsedStdin?: string | null;
+  lastInputEntries?: TerminalInputEntry[];
   result: BackendRunResult | null;
   errorMessage: string | null;
-  onSubmitInput: (stdinValue: string) => void;
+  onSubmitInput: (stdinValue: string, entries: TerminalInputEntry[]) => void;
   onCancelInput: () => void;
   onRequestInputRerun: () => void;
   onRun: () => void;
@@ -37,7 +41,7 @@ export function BackendOutputPane({
   running,
   awaitingInput,
   inputPrompts,
-  lastUsedStdin = null,
+  lastInputEntries = [],
   result,
   errorMessage,
   onSubmitInput,
@@ -46,22 +50,33 @@ export function BackendOutputPane({
   onRun,
   onClear,
 }: BackendOutputPaneProps) {
+  const hiddenInputRef = useRef<HTMLInputElement | null>(null);
+  const [focused, setFocused] = useState(false);
   const [answers, setAnswers] = useState<string[]>([]);
-  const [stepIndex, setStepIndex] = useState(0);
   const [currentLine, setCurrentLine] = useState('');
-  const [freeInput, setFreeInput] = useState('');
+  const [caretPos, setCaretPos] = useState(0);
+
+  const isSequential = inputPrompts.length > 0;
+  const activePrompt = isSequential ? (inputPrompts[answers.length] ?? '') : '';
 
   useEffect(() => {
     if (awaitingInput) {
       setAnswers([]);
-      setStepIndex(0);
       setCurrentLine('');
-      setFreeInput('');
+      setCaretPos(0);
+      requestAnimationFrame(() => {
+        hiddenInputRef.current?.focus();
+      });
     }
   }, [awaitingInput, filename]);
 
+  const transcript = useMemo(
+    () => (result ? buildTerminalTranscript(lastInputEntries, result.stdout) : []),
+    [result, lastInputEntries]
+  );
+
   const hasOutput = Boolean(
-    result && (result.stdout || result.stderr || result.compileOutput)
+    result && (result.stdout || result.stderr || result.compileOutput || lastInputEntries.length > 0)
   );
   const memoryText = result ? formatMemory(result.memoryKb) : null;
   const showInputRerun = Boolean(result && !result.ok && isLikelyStdinError(result.stderr));
@@ -94,20 +109,49 @@ export function BackendOutputPane({
     }
   }
 
-  function advancePromptStep() {
-    const nextAnswers = [...answers, currentLine];
-    if (stepIndex + 1 < inputPrompts.length) {
-      setAnswers(nextAnswers);
-      setStepIndex(stepIndex + 1);
-      setCurrentLine('');
-    } else {
-      onSubmitInput(`${nextAnswers.join('\n')}\n`);
-    }
+  function submitEntries(finalAnswers: string[]) {
+    const entries: TerminalInputEntry[] = finalAnswers.map((answer, idx) => ({
+      prompt: isSequential ? (inputPrompts[idx] ?? '') : '',
+      answer,
+    }));
+    const stdinValue = finalAnswers.length > 0 ? `${finalAnswers.join('\n')}\n` : '';
+    onSubmitInput(stdinValue, entries);
   }
 
-  function submitFreeInput() {
-    onSubmitInput(freeInput ? `${freeInput}\n` : '');
+  function handleLineEnter() {
+    const nextAnswers = [...answers, currentLine];
+    if (isSequential) {
+      if (nextAnswers.length < inputPrompts.length) {
+        setAnswers(nextAnswers);
+        setCurrentLine('');
+        setCaretPos(0);
+      } else {
+        submitEntries(nextAnswers);
+      }
+      return;
+    }
+
+    // Multi-line / loop terminal mode: Enter adds a line; Ctrl+D or header Play executes.
+    setAnswers(nextAnswers);
+    setCurrentLine('');
+    setCaretPos(0);
   }
+
+  function handleHeaderPlayClick() {
+    if (awaitingInput) {
+      const nextAnswers = currentLine.length > 0 ? [...answers, currentLine] : answers;
+      submitEntries(nextAnswers);
+      return;
+    }
+    onRun();
+  }
+
+  function syncCaret(target: HTMLInputElement) {
+    setCaretPos(target.selectionStart ?? target.value.length);
+  }
+
+  const beforeCaret = currentLine.slice(0, caretPos);
+  const afterCaret = currentLine.slice(caretPos);
 
   return (
     <section
@@ -142,6 +186,11 @@ export function BackendOutputPane({
           >
             {badgeText}
           </span>
+          {awaitingInput && (
+            <span className="hidden sm:inline truncate text-[11px]" style={{ color: 'var(--text-muted)' }}>
+              {isSequential ? 'Enter to submit' : 'Enter newline, Ctrl+D or Run to execute'}
+            </span>
+          )}
           {!awaitingInput && result?.timeSec && (
             <span className="hidden sm:inline text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
               {result.timeSec}s
@@ -169,10 +218,10 @@ export function BackendOutputPane({
           </button>
           <button
             type="button"
-            onClick={onRun}
+            onClick={handleHeaderPlayClick}
             disabled={running}
-            title="Run code (Ctrl+Enter)"
-            aria-label="Run code"
+            title={awaitingInput ? 'Run with entered input' : 'Run code (Ctrl+Enter)'}
+            aria-label={awaitingInput ? 'Run with entered input' : 'Run code'}
             className="ui-transition inline-flex h-7 w-7 items-center justify-center rounded-[4px] hover:bg-[var(--bg-surface-3)] disabled:opacity-45 disabled:cursor-not-allowed"
             style={{ color: 'var(--accent-text)' }}
           >
@@ -182,149 +231,80 @@ export function BackendOutputPane({
       </div>
 
       <div
-        className="flex-1 min-h-0 overflow-auto p-4 font-mono text-[13px] leading-[1.6]"
+        className={`relative flex-1 min-h-0 overflow-auto p-4 font-mono text-[13px] leading-[1.6] ${
+          awaitingInput ? 'cursor-text' : ''
+        }`}
         aria-live="polite"
+        onClick={() => {
+          if (awaitingInput) {
+            hiddenInputRef.current?.focus();
+          }
+        }}
       >
         {awaitingInput ? (
-          inputPrompts.length > 0 ? (
-            <div className="space-y-3">
-              <div className="text-[12px]" style={{ color: 'var(--text-muted)' }}>
-                Enter input for <span style={{ color: 'var(--text-secondary)' }}>{filename}</span> ({stepIndex + 1}/{inputPrompts.length})
-              </div>
-
-              <div
-                className="space-y-2 rounded-[8px] p-3"
-                style={{
-                  backgroundColor: 'var(--bg-surface-2)',
-                  border: '1px solid var(--border-subtle)',
-                }}
-              >
-                {answers.map((ans, idx) => (
-                  <div key={idx} className="whitespace-pre-wrap break-words">
-                    <span style={{ color: 'var(--text-secondary)' }}>{inputPrompts[idx]}</span>
-                    <span style={{ color: 'var(--status-success)' }}>{ans}</span>
-                  </div>
-                ))}
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <label
-                    htmlFor="inline-stdin-prompt"
-                    className="shrink-0 whitespace-pre"
-                    style={{ color: 'var(--accent-text)' }}
-                  >
-                    {inputPrompts[stepIndex]}
-                  </label>
-                  <input
-                    id="inline-stdin-prompt"
-                    type="text"
-                    value={currentLine}
-                    autoFocus
-                    onChange={(e) => setCurrentLine(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        advancePromptStep();
-                      } else if (e.key === 'Escape') {
-                        e.preventDefault();
-                        onCancelInput();
-                      }
-                    }}
-                    placeholder="Type value and press Enter"
-                    className="h-8 min-w-[160px] flex-1 rounded-[5px] px-2.5 font-mono text-[13px]"
-                    style={{
-                      backgroundColor: 'var(--bg-surface-1)',
-                      color: 'var(--text-primary)',
-                      border: '1px solid var(--accent)',
-                    }}
-                  />
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={advancePromptStep}
-                  className="ui-transition inline-flex h-8 items-center gap-1.5 rounded-[6px] px-3 text-[12px] font-medium"
-                  style={{
-                    backgroundColor: 'var(--accent)',
-                    color: 'var(--accent-on-solid)',
-                  }}
-                >
-                  <CornerDownLeft width={13} height={13} />
-                  <span>{stepIndex + 1 < inputPrompts.length ? 'Next' : 'Run'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={onCancelInput}
-                  className="ui-transition inline-flex h-8 items-center rounded-[6px] px-3 text-[12px] font-medium hover:bg-[var(--bg-surface-3)]"
-                  style={{
-                    backgroundColor: 'var(--bg-surface-2)',
-                    color: 'var(--text-secondary)',
-                    border: '1px solid var(--border-subtle)',
-                  }}
-                >
-                  Cancel
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              <div className="text-[12px]" style={{ color: 'var(--text-secondary)' }}>
-                Program expects input ({filename}). Press Enter to run, Shift+Enter for a new line.
-              </div>
-
-              <textarea
-                rows={3}
-                value={freeInput}
-                autoFocus
-                aria-label="Program input"
-                onChange={(e) => setFreeInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault();
-                    submitFreeInput();
-                  } else if (e.key === 'Escape') {
-                    e.preventDefault();
-                    onCancelInput();
+          <>
+            <input
+              ref={hiddenInputRef}
+              type="text"
+              value={currentLine}
+              autoFocus
+              autoComplete="off"
+              autoCorrect="off"
+              autoCapitalize="off"
+              spellCheck={false}
+              aria-label="Terminal stdin input"
+              onFocus={() => setFocused(true)}
+              onBlur={() => setFocused(false)}
+              onChange={(e) => {
+                setCurrentLine(e.target.value);
+                syncCaret(e.target);
+              }}
+              onSelect={(e) => syncCaret(e.currentTarget)}
+              onKeyUp={(e) => syncCaret(e.currentTarget)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  if (!isSequential && (e.ctrlKey || e.metaKey)) {
+                    const nextAnswers = currentLine.length > 0 ? [...answers, currentLine] : answers;
+                    submitEntries(nextAnswers);
+                  } else {
+                    handleLineEnter();
                   }
-                }}
-                placeholder="Type input value(s)..."
-                className="w-full resize-y rounded-[6px] p-3 font-mono text-[13px] leading-[1.5]"
-                style={{
-                  backgroundColor: 'var(--bg-surface-2)',
-                  color: 'var(--text-primary)',
-                  border: '1px solid var(--accent)',
-                }}
-              />
+                } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  onCancelInput();
+                } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c' && !e.shiftKey) {
+                  e.preventDefault();
+                  onCancelInput();
+                } else if (!isSequential && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
+                  e.preventDefault();
+                  const nextAnswers = currentLine.length > 0 ? [...answers, currentLine] : answers;
+                  submitEntries(nextAnswers);
+                }
+              }}
+              className="pointer-events-none absolute h-px w-px opacity-0"
+            />
 
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={submitFreeInput}
-                  className="ui-transition inline-flex h-8 items-center gap-1.5 rounded-[6px] px-3 text-[12px] font-medium"
-                  style={{
-                    backgroundColor: 'var(--accent)',
-                    color: 'var(--accent-on-solid)',
-                  }}
-                >
-                  <Play width={12} height={12} />
-                  <span>Run</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={onCancelInput}
-                  className="ui-transition inline-flex h-8 items-center rounded-[6px] px-3 text-[12px] font-medium hover:bg-[var(--bg-surface-3)]"
-                  style={{
-                    backgroundColor: 'var(--bg-surface-2)',
-                    color: 'var(--text-secondary)',
-                    border: '1px solid var(--border-subtle)',
-                  }}
-                >
-                  Cancel
-                </button>
-              </div>
-            </div>
-          )
+            <pre className="m-0 whitespace-pre-wrap break-words">
+              {answers.map((ans, idx) => (
+                <React.Fragment key={idx}>
+                  {isSequential && inputPrompts[idx] ? (
+                    <span style={{ color: 'var(--text-primary)' }}>{inputPrompts[idx]}</span>
+                  ) : null}
+                  <span style={{ color: 'var(--accent-text)' }}>{`${ans}\n`}</span>
+                </React.Fragment>
+              ))}
+              {activePrompt ? (
+                <span style={{ color: 'var(--text-primary)' }}>{activePrompt}</span>
+              ) : null}
+              <span style={{ color: 'var(--accent-text)' }}>{beforeCaret}</span>
+              <span
+                aria-hidden="true"
+                className={focused ? 'terminal-caret' : 'terminal-caret-unfocused'}
+              />
+              <span style={{ color: 'var(--accent-text)' }}>{afterCaret}</span>
+            </pre>
+          </>
         ) : running ? (
           <p style={{ color: 'var(--text-muted)' }}>Executing on {runtimeLabel} sandbox...</p>
         ) : errorMessage ? (
@@ -353,29 +333,6 @@ export function BackendOutputPane({
               </div>
             )}
 
-            {lastUsedStdin && lastUsedStdin.trim().length > 0 && (
-              <div
-                className="rounded-[6px] px-3 py-2 text-[12px]"
-                style={{
-                  backgroundColor: 'var(--bg-surface-2)',
-                  border: '1px solid var(--border-subtle)',
-                }}
-              >
-                <div
-                  className="mb-0.5 text-[10px] font-semibold uppercase tracking-[0.04em]"
-                  style={{ color: 'var(--text-muted)' }}
-                >
-                  Input
-                </div>
-                <pre
-                  className="m-0 whitespace-pre-wrap break-words"
-                  style={{ color: 'var(--text-secondary)' }}
-                >
-                  {lastUsedStdin.trimEnd()}
-                </pre>
-              </div>
-            )}
-
             {result.compileOutput && (
               <div>
                 <div
@@ -397,12 +354,19 @@ export function BackendOutputPane({
               </div>
             )}
 
-            {result.stdout && (
-              <pre
-                className="m-0 whitespace-pre-wrap break-words"
-                style={{ color: 'var(--text-primary)' }}
-              >
-                {result.stdout}
+            {transcript.length > 0 && (
+              <pre className="m-0 whitespace-pre-wrap break-words">
+                {transcript.map((seg, idx) => (
+                  <span
+                    key={idx}
+                    style={{
+                      color:
+                        seg.kind === 'input' ? 'var(--accent-text)' : 'var(--text-primary)',
+                    }}
+                  >
+                    {seg.text}
+                  </span>
+                ))}
               </pre>
             )}
 

@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { detectStdinRequirement, isLikelyStdinError } from '@/lib/stdin-detect';
+import {
+  buildTerminalTranscript,
+  detectStdinRequirement,
+  isLikelyStdinError,
+} from '@/lib/stdin-detect';
 
 describe('stdin-detect', () => {
   it('detects input calls across all 9 backend languages', () => {
@@ -23,14 +27,40 @@ describe('stdin-detect', () => {
     expect(detectStdinRequirement('java', 'System.out.println("ok");').needsInput).toBe(false);
   });
 
-  it('extracts sequential Python prompts and falls back on loops', () => {
-    const seq = detectStdinRequirement(
+  it('extracts inline prompts across languages and handles bare input', () => {
+    const py = detectStdinRequirement(
       'python',
-      'nama = input("Nama: ")\numur = input(\'Umur: \')\nprint(nama, umur)'
+      'nama = input("Masukkan nama: ")\numur = input(\'Umur: \')\nprint(nama, umur)'
     );
-    expect(seq.needsInput).toBe(true);
-    expect(seq.hasLoop).toBe(false);
-    expect(seq.prompts).toEqual(['Nama: ', 'Umur: ']);
+    expect(py.prompts).toEqual(['Masukkan nama: ', 'Umur: ']);
+
+    const cpp = detectStdinRequirement(
+      'cpp',
+      'std::cout << "Nama: ";\nstd::cin >> nama;'
+    );
+    expect(cpp.prompts).toEqual(['Nama: ']);
+
+    const bareCpp = detectStdinRequirement('cpp', 'int x;\ncin >> x;');
+    expect(bareCpp.needsInput).toBe(true);
+    expect(bareCpp.prompts).toEqual(['']);
+
+    const java = detectStdinRequirement(
+      'java',
+      'Scanner sc = new Scanner(System.in);\nSystem.out.print("Nama: ");\nString s = sc.nextLine();'
+    );
+    expect(java.prompts).toEqual(['Nama: ']);
+
+    const c = detectStdinRequirement('c', 'printf("Nilai: ");\nscanf("%d", &x);');
+    expect(c.prompts).toEqual(['Nilai: ']);
+
+    const go = detectStdinRequirement('go', 'fmt.Print("Nama: ")\nfmt.Scan(&s)');
+    expect(go.prompts).toEqual(['Nama: ']);
+
+    const rust = detectStdinRequirement(
+      'rust',
+      'print!("Nama: ");\nio::stdin().read_line(&mut s).unwrap();'
+    );
+    expect(rust.prompts).toEqual(['Nama: ']);
 
     const looped = detectStdinRequirement(
       'python',
@@ -39,6 +69,28 @@ describe('stdin-detect', () => {
     expect(looped.needsInput).toBe(true);
     expect(looped.hasLoop).toBe(true);
     expect(looped.prompts).toEqual([]);
+  });
+
+  it('interleaves user input entries directly next to stdout prompts', () => {
+    const pySegments = buildTerminalTranscript(
+      [
+        { prompt: 'Masukkan nama: ', answer: 'Budi' },
+        { prompt: 'Umur: ', answer: '20' },
+      ],
+      'Masukkan nama: Umur: Halo Budi, umur 20\n'
+    );
+    expect(pySegments.map((s) => s.text).join('')).toBe(
+      'Masukkan nama: Budi\nUmur: 20\nHalo Budi, umur 20\n'
+    );
+
+    const prefixed = buildTerminalTranscript(
+      [{ prompt: 'Name: ', answer: 'Budi' }],
+      'Welcome!\nName: Hello Budi\n'
+    );
+    expect(prefixed.map((s) => s.text).join('')).toBe('Welcome!\nName: Budi\nHello Budi\n');
+
+    const bare = buildTerminalTranscript([{ prompt: '', answer: '5' }], '10\n');
+    expect(bare.map((s) => s.text).join('')).toBe('5\n10\n');
   });
 
   it('identifies likely EOF/missing stdin runtime errors', () => {

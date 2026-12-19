@@ -28,7 +28,7 @@ import {
 import { buildPreviewDocument } from '@/lib/preview-builder';
 import { DEFAULT_SETTINGS } from '@/lib/defaults';
 import { BACKEND_LANGUAGES, getBackendLanguage } from '@/lib/languages';
-import { detectStdinRequirement } from '@/lib/stdin-detect';
+import { detectStdinRequirement, type TerminalInputEntry } from '@/lib/stdin-detect';
 import type {
   BackendFile,
   BackendLanguage,
@@ -170,7 +170,7 @@ export function WorkspaceShell({
   const [lastRanPath, setLastRanPath] = useState<string | null>(null);
   const [awaitingInput, setAwaitingInput] = useState<boolean>(false);
   const [pendingInputPrompts, setPendingInputPrompts] = useState<string[]>([]);
-  const [lastUsedStdin, setLastUsedStdin] = useState<string | null>(null);
+  const [lastInputEntries, setLastInputEntries] = useState<TerminalInputEntry[]>([]);
   const [running, setRunning] = useState<boolean>(false);
   const [runResult, setRunResult] = useState<BackendRunResult | null>(null);
   const [runError, setRunError] = useState<string | null>(null);
@@ -359,14 +359,14 @@ export function WorkspaceShell({
   );
 
   const executeBackendCode = useCallback(
-    async (stdinValue: string) => {
+    async (stdinValue: string, entries: TerminalInputEntry[] = []) => {
       if (!isBackend || running || !activeFile) return;
 
       const spec = getBackendLanguage(activeFile.language);
       setAwaitingInput(false);
       setRunning(true);
       setRunError(null);
-      setLastUsedStdin(stdinValue.length > 0 ? stdinValue : null);
+      setLastInputEntries(entries);
       setActivity(`Running ${activeFile.path} (${spec.label})...`);
       setMobileTab('result');
 
@@ -1649,10 +1649,10 @@ export function WorkspaceShell({
               running={running}
               awaitingInput={awaitingInput}
               inputPrompts={pendingInputPrompts}
-              lastUsedStdin={lastUsedStdin}
+              lastInputEntries={lastInputEntries}
               result={runResult}
               errorMessage={runError}
-              onSubmitInput={(val) => void executeBackendCode(val)}
+              onSubmitInput={(val, entries) => void executeBackendCode(val, entries)}
               onCancelInput={() => {
                 setAwaitingInput(false);
                 setActivity('Cancelled');
@@ -1668,7 +1668,7 @@ export function WorkspaceShell({
                 setRunResult(null);
                 setRunError(null);
                 setLastRanPath(null);
-                setLastUsedStdin(null);
+                setLastInputEntries([]);
                 setActivity('Output cleared');
               }}
             />
