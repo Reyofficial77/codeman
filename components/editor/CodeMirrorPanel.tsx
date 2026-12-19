@@ -23,11 +23,16 @@ import {
   type CompletionResult,
 } from '@codemirror/autocomplete';
 import { searchKeymap } from '@codemirror/search';
-import { HighlightStyle, bracketMatching, syntaxHighlighting } from '@codemirror/language';
-import { tags } from '@lezer/highlight';
+import { bracketMatching, syntaxHighlighting } from '@codemirror/language';
 import { html as htmlLang, htmlCompletionSource } from '@codemirror/lang-html';
 import { css as cssLang, cssLanguage } from '@codemirror/lang-css';
 import { javascript as jsLang } from '@codemirror/lang-javascript';
+import { python as pythonLang } from '@codemirror/lang-python';
+import { java as javaLang } from '@codemirror/lang-java';
+import { cpp as cppLang } from '@codemirror/lang-cpp';
+import { go as goLang } from '@codemirror/lang-go';
+import { rust as rustLang } from '@codemirror/lang-rust';
+import { php as phpLang } from '@codemirror/lang-php';
 import {
   expandCssAtCursor,
   expandHtmlAtCursor,
@@ -36,10 +41,11 @@ import {
   getHtmlCompletions,
   type MarkupSuggestion,
 } from '@/lib/emmet';
-import type { PanelKey, ThemeMode } from '@/lib/types';
+import { cmHighlightStyle } from '@/lib/syntax-highlight';
+import type { EditorLanguage, ThemeMode } from '@/lib/types';
 
 interface CodeMirrorPanelProps {
-  panelKey: PanelKey;
+  language: EditorLanguage;
   value: string;
   onChange: (nextValue: string) => void;
   theme: ThemeMode;
@@ -50,19 +56,6 @@ interface CodeMirrorPanelProps {
   onSaveShortcut: () => void;
   onRunShortcut: () => void;
 }
-
-const cmHighlightStyle = HighlightStyle.define([
-  { tag: [tags.keyword, tags.tagName, tags.operatorKeyword], color: 'var(--cm-keyword)' },
-  { tag: [tags.attributeName, tags.propertyName], color: 'var(--cm-property)' },
-  { tag: [tags.string, tags.attributeValue], color: 'var(--cm-string)' },
-  { tag: [tags.number, tags.bool, tags.atom], color: 'var(--cm-number)' },
-  {
-    tag: [tags.variableName, tags.name, tags.definition(tags.variableName)],
-    color: 'var(--cm-variable)',
-  },
-  { tag: tags.comment, color: 'var(--cm-comment)', fontStyle: 'italic' },
-  { tag: tags.invalid, color: 'var(--cm-invalid)' },
-]);
 
 function toCodeMirrorCompletions(items: MarkupSuggestion[]): Completion[] {
   return items.map((item) => ({
@@ -147,9 +140,9 @@ function cssEmmetCompletionSource(context: CompletionContext): CompletionResult 
   };
 }
 
-export async function formatCode(panelKey: PanelKey, code: string): Promise<string> {
+export async function formatCode(language: EditorLanguage, code: string): Promise<string> {
   const prettier = await import('prettier/standalone');
-  if (panelKey === 'html') {
+  if (language === 'html') {
     const htmlPlugin = await import('prettier/plugins/html');
     return prettier.format(code, {
       parser: 'html',
@@ -157,7 +150,7 @@ export async function formatCode(panelKey: PanelKey, code: string): Promise<stri
       tabWidth: 2,
     });
   }
-  if (panelKey === 'css') {
+  if (language === 'css') {
     const postcssPlugin = await import('prettier/plugins/postcss');
     return prettier.format(code, {
       parser: 'css',
@@ -165,17 +158,63 @@ export async function formatCode(panelKey: PanelKey, code: string): Promise<stri
       tabWidth: 2,
     });
   }
-  const babelPlugin = await import('prettier/plugins/babel');
-  const estreePlugin = await import('prettier/plugins/estree');
-  return prettier.format(code, {
-    parser: 'babel',
-    plugins: [babelPlugin.default, estreePlugin.default],
-    tabWidth: 2,
-  });
+  if (language === 'typescript') {
+    const tsPlugin = await import('prettier/plugins/typescript');
+    const estreePlugin = await import('prettier/plugins/estree');
+    return prettier.format(code, {
+      parser: 'typescript',
+      plugins: [tsPlugin.default, estreePlugin.default],
+      tabWidth: 2,
+    });
+  }
+  if (language === 'js' || language === 'nodejs') {
+    const babelPlugin = await import('prettier/plugins/babel');
+    const estreePlugin = await import('prettier/plugins/estree');
+    return prettier.format(code, {
+      parser: 'babel',
+      plugins: [babelPlugin.default, estreePlugin.default],
+      tabWidth: 2,
+    });
+  }
+  return code;
+}
+
+function createLanguageExtension(language: EditorLanguage) {
+  const docWords = EditorState.languageData.of(() => [
+    { autocomplete: documentWordCompletionSource },
+  ]);
+  switch (language) {
+    case 'html':
+      return htmlLang();
+    case 'css':
+      return [
+        cssLang(),
+        cssLanguage.data.of({ autocomplete: cssEmmetCompletionSource }),
+        docWords,
+      ];
+    case 'js':
+    case 'nodejs':
+      return [jsLang(), docWords];
+    case 'typescript':
+      return [jsLang({ typescript: true }), docWords];
+    case 'python':
+      return [pythonLang(), docWords];
+    case 'java':
+      return [javaLang(), docWords];
+    case 'cpp':
+    case 'c':
+      return [cppLang(), docWords];
+    case 'go':
+      return [goLang(), docWords];
+    case 'rust':
+      return [rustLang(), docWords];
+    case 'php':
+      return [phpLang(), docWords];
+  }
 }
 
 export function CodeMirrorPanel({
-  panelKey,
+  language,
   value,
   onChange,
   theme,
@@ -204,19 +243,10 @@ export function CodeMirrorPanel({
     const host = hostRef.current;
     if (!host) return;
 
-    const langExt =
-      panelKey === 'html'
-        ? htmlLang()
-        : panelKey === 'css'
-          ? [
-              cssLang(),
-              cssLanguage.data.of({ autocomplete: cssEmmetCompletionSource }),
-              EditorState.languageData.of(() => [{ autocomplete: documentWordCompletionSource }]),
-            ]
-          : [jsLang(), EditorState.languageData.of(() => [{ autocomplete: documentWordCompletionSource }])];
+    const langExt = createLanguageExtension(language);
 
     const completionExt =
-      panelKey === 'html'
+      language === 'html'
         ? autocompletion({
             override: [htmlMarkupCompletionSource],
             activateOnTyping: true,
@@ -252,11 +282,11 @@ export function CodeMirrorPanel({
               run: (view) => {
                 const sel = view.state.selection.main;
                 if (!sel.empty) return false;
-                if (panelKey === 'html' || panelKey === 'css') {
+                if (language === 'html' || language === 'css') {
                   const line = view.state.doc.lineAt(sel.head);
                   const col = sel.head - line.from;
                   const exp =
-                    panelKey === 'html'
+                    language === 'html'
                       ? expandHtmlAtCursor(line.text, col, line.from)
                       : expandCssAtCursor(line.text, col, line.from);
                   if (exp) {
@@ -316,9 +346,9 @@ export function CodeMirrorPanel({
       view.destroy();
       viewRef.current = null;
     };
-    // Mount once per panelKey to preserve undo history across tab and layout shifts.
+    // Mount once per language to preserve undo history across tab and layout shifts.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [panelKey]);
+  }, [language]);
 
   useEffect(() => {
     const view = viewRef.current;
@@ -364,7 +394,7 @@ export function CodeMirrorPanel({
     <div
       ref={hostRef}
       className="cm-host h-full w-full min-h-0 min-w-0 flex-1"
-      aria-label={`${panelKey.toUpperCase()} code editor`}
+      aria-label={`${language.toUpperCase()} code editor`}
     />
   );
 }

@@ -28,13 +28,19 @@
   --shadow-level-1: 0 8px 24px rgba(0, 0, 0, 0.28);
   --shadow-level-2: 0 16px 40px rgba(0, 0, 0, 0.40);
 
-  --cm-keyword: #6CB4EE;
-  --cm-property: #9EC5E6;
-  --cm-string: #7CC99A;
-  --cm-number: #E0AE6A;
-  --cm-variable: #D4D8DF;
+  --cm-keyword: #C68BFF;
+  --cm-tag: #FF7B89;
+  --cm-attr: #F2C166;
+  --cm-property: #5FD1E8;
+  --cm-function: #6CB6FF;
+  --cm-string: #6EE09A;
+  --cm-number: #FF9F68;
+  --cm-color: #F48FB1;
+  --cm-operator: #56D4C2;
+  --cm-punctuation: #8F9BB3;
+  --cm-variable: #EDF1F5;
   --cm-comment: #7D8796;
-  --cm-invalid: #F06464;
+  --cm-invalid: #FF6B6B;
   color-scheme: dark;
 }
 
@@ -65,11 +71,17 @@
   --shadow-level-1: 0 8px 24px rgba(20, 25, 34, 0.10);
   --shadow-level-2: 0 16px 40px rgba(20, 25, 34, 0.14);
 
-  --cm-keyword: #1563A8;
-  --cm-property: #2B5B84;
-  --cm-string: #1B6E47;
-  --cm-number: #9A5608;
-  --cm-variable: #1E2530;
+  --cm-keyword: #7C3AED;
+  --cm-tag: #C92A42;
+  --cm-attr: #9A5B00;
+  --cm-property: #0B6E8A;
+  --cm-function: #1563A8;
+  --cm-string: #16794B;
+  --cm-number: #B84A0E;
+  --cm-color: #B02367;
+  --cm-operator: #0F766E;
+  --cm-punctuation: #5A677D;
+  --cm-variable: #141922;
   --cm-comment: #616E7F;
   --cm-invalid: #C42B2B;
   color-scheme: light;
@@ -199,6 +211,59 @@ button:not(:disabled),
   color: var(--accent-text);
   text-decoration: none;
   font-weight: 600;
+}
+
+.cm-tok-keyword {
+  color: var(--cm-keyword);
+}
+
+.cm-tok-tag {
+  color: var(--cm-tag);
+}
+
+.cm-tok-attr {
+  color: var(--cm-attr);
+}
+
+.cm-tok-property {
+  color: var(--cm-property);
+}
+
+.cm-tok-function {
+  color: var(--cm-function);
+}
+
+.cm-tok-string {
+  color: var(--cm-string);
+}
+
+.cm-tok-number {
+  color: var(--cm-number);
+}
+
+.cm-tok-color {
+  color: var(--cm-color);
+}
+
+.cm-tok-operator {
+  color: var(--cm-operator);
+}
+
+.cm-tok-punctuation {
+  color: var(--cm-punctuation);
+}
+
+.cm-tok-variable {
+  color: var(--cm-variable);
+}
+
+.cm-tok-comment {
+  color: var(--cm-comment);
+  font-style: italic;
+}
+
+.cm-tok-invalid {
+  color: var(--cm-invalid);
 }
 
 .ui-transition {

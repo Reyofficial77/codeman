@@ -7,11 +7,12 @@ import {
   LayoutPanelTop,
   PanelRight,
   Play,
+  Plus,
   Save,
   Settings,
   Share2,
 } from 'lucide-react';
-import type { LayoutPreset, PublicUser } from '@/lib/types';
+import type { LayoutPreset, PenKind, PublicUser } from '@/lib/types';
 import { MAX_TITLE_LENGTH } from '@/lib/validation';
 import { BrandMark } from '../ui/BrandMark';
 
@@ -20,10 +21,13 @@ export type SaveStatus = 'unsaved' | 'saving' | 'saved' | 'error';
 interface TopBarProps {
   title: string;
   onTitleChange: (title: string) => void;
+  kind: PenKind;
+  onNewPen: () => void;
   saveStatus: SaveStatus;
   onSave: () => void;
   saveDisabled: boolean;
   onRun: () => void;
+  isRunning?: boolean;
   autoUpdate: boolean;
   canShare: boolean;
   onOpenShare: () => void;
@@ -40,10 +44,13 @@ interface TopBarProps {
 export function TopBar({
   title,
   onTitleChange,
+  kind,
+  onNewPen,
   saveStatus,
   onSave,
   saveDisabled,
   onRun,
+  isRunning = false,
   autoUpdate,
   canShare,
   onOpenShare,
@@ -247,6 +254,22 @@ export function TopBar({
 
         <button
           type="button"
+          onClick={onNewPen}
+          title="Create new pen"
+          aria-label="New pen"
+          className="ui-transition inline-flex h-9 md:h-8 items-center gap-1 rounded-[6px] px-2.5 text-[13px] font-medium hover:bg-[var(--bg-surface-3)]"
+          style={{
+            backgroundColor: 'var(--bg-surface-2)',
+            color: 'var(--text-primary)',
+            border: '1px solid var(--border-subtle)',
+          }}
+        >
+          <Plus width={15} height={15} />
+          <span className="hidden lg:inline">New</span>
+        </button>
+
+        <button
+          type="button"
           onClick={onOpenSettings}
           title="Settings"
           aria-label="Settings"
@@ -281,24 +304,25 @@ export function TopBar({
         <button
           type="button"
           onClick={onRun}
-          title="Run preview (Ctrl+Enter)"
-          aria-label="Run preview"
-          className="ui-transition inline-flex h-9 md:h-8 items-center gap-1.5 rounded-[6px] px-2.5 text-[13px] font-medium"
+          disabled={isRunning}
+          title={kind === 'backend' ? 'Run code (Ctrl+Enter)' : 'Run preview (Ctrl+Enter)'}
+          aria-label={kind === 'backend' ? 'Run code' : 'Run preview'}
+          className="ui-transition inline-flex h-9 md:h-8 items-center gap-1.5 rounded-[6px] px-2.5 text-[13px] font-medium disabled:opacity-45 disabled:cursor-not-allowed"
           style={
-            autoUpdate
+            kind === 'backend' || !autoUpdate
               ? {
+                  backgroundColor: 'var(--accent)',
+                  color: 'var(--accent-on-solid)',
+                }
+              : {
                   backgroundColor: 'var(--bg-surface-2)',
                   color: 'var(--text-primary)',
                   border: '1px solid var(--border-subtle)',
                 }
-              : {
-                  backgroundColor: 'var(--accent)',
-                  color: 'var(--accent-on-solid)',
-                }
           }
         >
           <Play width={14} height={14} />
-          <span className="hidden sm:inline">Run</span>
+          <span className="hidden sm:inline">{isRunning ? 'Running...' : 'Run'}</span>
         </button>
 
         <button

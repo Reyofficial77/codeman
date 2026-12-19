@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { ArrowRight, Minus, Moon, Plus, Sun } from 'lucide-react';
 import { STARTER_CSS, STARTER_HTML, STARTER_JS } from '@/lib/defaults';
+import { tokenizeCode } from '@/lib/syntax-highlight';
 import type { PanelKey, PublicUser, ThemeMode } from '@/lib/types';
 import { BrandMark } from '../ui/BrandMark';
 import { LanguageIcon } from '../ui/LanguageIcons';
@@ -122,6 +123,10 @@ export function LandingPage({ user }: { user: PublicUser | null }) {
 
   const activeSnippet =
     PREVIEW_TABS.find((t) => t.key === activePreviewTab)?.snippet ?? STARTER_HTML;
+  const highlightedTokens = useMemo(
+    () => tokenizeCode(activePreviewTab, activeSnippet),
+    [activePreviewTab, activeSnippet]
+  );
 
   return (
     <div
@@ -307,7 +312,15 @@ export function LandingPage({ user }: { user: PublicUser | null }) {
 
                 <div className="min-h-[240px] overflow-x-auto p-4 font-mono text-[12.5px] leading-[1.6]">
                   <pre className="m-0 whitespace-pre" style={{ color: 'var(--text-primary)' }}>
-                    {activeSnippet}
+                    {highlightedTokens.map((segment, index) =>
+                      segment.className ? (
+                        <span key={index} className={segment.className}>
+                          {segment.text}
+                        </span>
+                      ) : (
+                        <React.Fragment key={index}>{segment.text}</React.Fragment>
+                      )
+                    )}
                   </pre>
                 </div>
               </div>

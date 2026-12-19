@@ -106,9 +106,12 @@ export async function PUT(
   const raw = (body ?? {}) as Record<string, unknown>;
   const parsed = validatePenPayload({
     title: raw.title ?? pen.title,
+    kind: raw.kind ?? pen.kind,
+    language: raw.language !== undefined ? raw.language : pen.language,
     html: raw.html ?? pen.html,
     css: raw.css ?? pen.css,
     js: raw.js ?? pen.js,
+    code: raw.code ?? pen.code,
     visibility: raw.visibility ?? pen.visibility,
   });
 

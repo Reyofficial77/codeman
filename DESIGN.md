@@ -41,17 +41,25 @@
 | `--overlay-scrim` | `rgba(10, 12, 16, 0.68)` | `rgba(20, 25, 34, 0.42)` | Backdrop modal dan drawer mobile |
 | `--preview-bg` | `#FFFFFF` | `#FFFFFF` | Kanvas default dokumen di `<iframe sandbox="allow-scripts">` |
 
-### Syntax Highlighting CodeMirror 6 (Muted Editorial, >= 4.5:1)
+### Syntax Highlighting CodeMirror 6 & Landing Page (WCAG AA, >= 4.5:1)
 
-| Kategori Token | Dark (`#16191F`) | Light (`#FAFBFD`) |
-|---|---|---|
-| Keyword & HTML Tag | `#6CB4EE` | `#1563A8` |
-| Attribute & CSS Property | `#9EC5E6` | `#2B5B84` |
-| String | `#7CC99A` | `#1B6E47` |
-| Number & Constant | `#E0AE6A` | `#9A5608` |
-| Identifier & Variable | `#D4D8DF` | `#1E2530` |
-| Comment (italic) | `#7D8796` | `#616E7F` |
-| Invalid / Syntax Error | `#F06464` | `#C42B2B` |
+Plain user-typed text (such as HTML content) and local/bare identifiers remain neutral (`--text-primary`) so non-keyword words like `Hello` stay uncolored.
+
+| Kategori Token | Token CSS | Dark (`#16191F`) | Light (`#FAFBFD`) |
+|---|---|---|---|
+| Keyword, At-Rule, Callee, Doctype | `--cm-keyword` | `#C68BFF` | `#7C3AED` |
+| HTML Tag, CSS Tag Selector, Unit | `--cm-tag` | `#FF7B89` | `#C92A42` |
+| Attribute, CSS Class, Type, `this` | `--cm-attr` | `#F2C166` | `#9A5B00` |
+| CSS Property, JS Object Property | `--cm-property` | `#5FD1E8` | `#0B6E8A` |
+| Function, Method Call, CSS `#id` | `--cm-function` | `#6CB6FF` | `#1563A8` |
+| String, Template String, Attr Value | `--cm-string` | `#6EE09A` | `#16794B` |
+| Number, Boolean, `null`, Atom | `--cm-number` | `#FF9F68` | `#B84A0E` |
+| CSS Color, Pseudo-Class, RegExp, Escape | `--cm-color` | `#F48FB1` | `#B02367` |
+| Operator (`=`, `+=`, `=>`, Logic/Compare) | `--cm-operator` | `#56D4C2` | `#0F766E` |
+| Punctuation (`<`, `>`, `{ }`, `( )`, `.`, `:`) | `--cm-punctuation` | `#8F9BB3` | `#5A677D` |
+| Local / Plain Identifier (neutral) | `--cm-variable` | `#EDF1F5` | `#141922` |
+| Comment (italic) | `--cm-comment` | `#7D8796` | `#616E7F` |
+| Invalid / Syntax Error | `--cm-invalid` | `#FF6B6B` | `#C42B2B` |
 
 ---
 

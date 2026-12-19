@@ -74,11 +74,15 @@ export default async function SavedPenPage({
 
   return (
     <WorkspaceShell
+      key={pen.id}
       initialPenId={pen.id}
       initialTitle={pen.title}
+      initialKind={pen.kind}
+      initialLanguage={pen.language}
       initialHtml={pen.html}
       initialCss={pen.css}
       initialJs={pen.js}
+      initialCode={pen.code}
       initialUser={session ? toPublicUser(session) : null}
       initialOwnerUserId={pen.userId}
       initialLayout={initialLayout}

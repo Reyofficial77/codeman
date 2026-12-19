@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   MAX_TITLE_LENGTH,
   MAX_TOTAL_CHARS,
+  parseBackendLanguageParam,
   parseEditorsParam,
   parseLayoutParam,
+  parsePenTypeParam,
   validateEmail,
   validateEmbedHeight,
   validatePassword,
@@ -52,5 +54,51 @@ describe('validation', () => {
     expect(validateEmail('not-an-email')).toBe(false);
     expect(validatePassword('secret12')).toBe(true);
     expect(validatePassword('short')).toBe(false);
+  });
+
+  it('validates backend pen payloads and rejects unsupported languages', () => {
+    const ok = validatePenPayload({
+      kind: 'backend',
+      language: 'python',
+      code: 'print("hello")',
+      title: 'Py Test',
+    });
+    expect(ok.ok).toBe(true);
+    if (ok.ok) {
+      expect(ok.data).toMatchObject({
+        kind: 'backend',
+        language: 'python',
+        code: 'print("hello")',
+        html: '',
+        css: '',
+        js: '',
+      });
+    }
+
+    const badLang = validatePenPayload({
+      kind: 'backend',
+      language: 'cobol',
+      code: 'DISPLAY "HI".',
+    });
+    expect(badLang.ok).toBe(false);
+    if (!badLang.ok) {
+      expect(badLang.code).toBe('INVALID_LANGUAGE');
+    }
+
+    const tooBig = validatePenPayload({
+      kind: 'backend',
+      language: 'cpp',
+      code: 'x'.repeat(MAX_TOTAL_CHARS + 1),
+    });
+    expect(tooBig.ok).toBe(false);
+    if (!tooBig.ok) {
+      expect(tooBig.code).toBe('LIMIT_EXCEEDED');
+    }
+
+    expect(parsePenTypeParam('backend')).toBe('backend');
+    expect(parsePenTypeParam('frontend')).toBe('frontend');
+    expect(parsePenTypeParam('other')).toBeUndefined();
+    expect(parseBackendLanguageParam('rust')).toBe('rust');
+    expect(parseBackendLanguageParam('unknown')).toBeUndefined();
   });
 });

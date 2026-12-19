@@ -3,6 +3,30 @@ export type ThemeMode = 'dark' | 'light';
 export type PanelKey = 'html' | 'css' | 'js';
 export type MobileTab = PanelKey | 'result';
 export type PenVisibility = 'public' | 'private' | 'secret-link';
+export type PenKind = 'frontend' | 'backend';
+export type BackendLanguage =
+  | 'python'
+  | 'java'
+  | 'cpp'
+  | 'c'
+  | 'go'
+  | 'rust'
+  | 'php'
+  | 'nodejs'
+  | 'typescript';
+export type EditorLanguage = PanelKey | BackendLanguage;
+
+export interface BackendRunResult {
+  ok: boolean;
+  stdout: string;
+  stderr: string;
+  compileOutput: string;
+  statusId: number;
+  statusDescription: string;
+  timeSec: string | null;
+  memoryKb: number | null;
+  runtime: string;
+}
 
 export interface VisibleEditors {
   html: boolean;
@@ -21,9 +45,12 @@ export interface EditorSettings {
 export interface Pen {
   id: string;
   title: string;
+  kind: PenKind;
+  language: BackendLanguage | null;
   html: string;
   css: string;
   js: string;
+  code: string;
   ownerKey: string;
   userId: string | null;
   visibility: PenVisibility;
@@ -35,9 +62,12 @@ export interface Pen {
 export interface PublicPen {
   id: string;
   title: string;
+  kind: PenKind;
+  language: BackendLanguage | null;
   html: string;
   css: string;
   js: string;
+  code: string;
   userId: string | null;
   visibility: PenVisibility;
   createdAt: string;

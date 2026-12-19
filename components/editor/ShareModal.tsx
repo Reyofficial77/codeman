@@ -2,6 +2,8 @@
 
 import React, { useState } from 'react';
 import { Check, Copy } from 'lucide-react';
+import { getBackendLanguage } from '@/lib/languages';
+import type { BackendLanguage, PenKind } from '@/lib/types';
 import { validateEmbedHeight } from '@/lib/validation';
 import { Modal } from '../ui/Modal';
 
@@ -9,21 +11,33 @@ interface ShareModalProps {
   open: boolean;
   onClose: () => void;
   penId: string | null;
+  kind?: PenKind;
+  language?: BackendLanguage | null;
 }
 
-export function ShareModal({ open, onClose, penId }: ShareModalProps) {
+export function ShareModal({
+  open,
+  onClose,
+  penId,
+  kind = 'frontend',
+  language = null,
+}: ShareModalProps) {
   const [tab, setTab] = useState<'share' | 'embed'>('share');
   const [copiedKey, setCopiedKey] = useState<'link' | 'embed' | null>(null);
-  const [defaultTab, setDefaultTab] = useState<'result' | 'html' | 'css' | 'js'>('result');
+  const [defaultTab, setDefaultTab] = useState<'result' | 'html' | 'css' | 'js' | 'code'>(
+    kind === 'backend' ? 'code' : 'result'
+  );
   const [heightInput, setHeightInput] = useState('300');
   const [heightError, setHeightError] = useState<string | null>(null);
 
   if (!penId) return null;
 
+  const backendSpec = kind === 'backend' && language ? getBackendLanguage(language) : null;
+  const effectiveDefaultTab = kind === 'backend' ? 'code' : defaultTab;
   const canonicalUrl = `https://codeman.web.id/s/${penId}`;
   const heightCheck = validateEmbedHeight(heightInput);
   const effectiveHeight = heightCheck.ok ? heightCheck.height : 300;
-  const embedSnippet = `<p class="codeman" data-id="${penId}" data-default-tab="${defaultTab}" data-height="${effectiveHeight}"><a href="${canonicalUrl}">View Pen on CodeMan</a></p>\n<script async src="https://codeman.web.id/embed.js"></script>`;
+  const embedSnippet = `<p class="codeman" data-id="${penId}" data-default-tab="${effectiveDefaultTab}" data-height="${effectiveHeight}"><a href="${canonicalUrl}">View Pen on CodeMan</a></p>\n<script async src="https://codeman.web.id/embed.js"></script>`;
 
   async function copyText(text: string, key: 'link' | 'embed') {
     try {
@@ -115,10 +129,9 @@ export function ShareModal({ open, onClose, penId }: ShareModalProps) {
             <div>
               <h3 className="mb-1.5 text-[13px] font-semibold">Raw Panel URLs</h3>
               <div className="flex flex-wrap gap-2">
-                {(['html', 'css', 'js'] as const).map((ext) => (
+                {backendSpec ? (
                   <a
-                    key={ext}
-                    href={`/s/${penId}.${ext}`}
+                    href={`/s/${penId}.${backendSpec.extension}`}
                     target="_blank"
                     rel="noreferrer"
                     className="rounded-[6px] px-2.5 py-1.5 text-[12px] font-medium hover:underline"
@@ -128,9 +141,26 @@ export function ShareModal({ open, onClose, penId }: ShareModalProps) {
                       border: '1px solid var(--border-subtle)',
                     }}
                   >
-                    /s/{penId}.{ext}
+                    /s/{penId}.{backendSpec.extension}
                   </a>
-                ))}
+                ) : (
+                  (['html', 'css', 'js'] as const).map((ext) => (
+                    <a
+                      key={ext}
+                      href={`/s/${penId}.${ext}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="rounded-[6px] px-2.5 py-1.5 text-[12px] font-medium hover:underline"
+                      style={{
+                        backgroundColor: 'var(--bg-surface-2)',
+                        color: 'var(--accent-text)',
+                        border: '1px solid var(--border-subtle)',
+                      }}
+                    >
+                      /s/{penId}.{ext}
+                    </a>
+                  ))
+                )}
               </div>
               <p className="mt-1.5 text-[12px]" style={{ color: 'var(--text-muted)' }}>
                 Raw files - not for production use.
@@ -150,19 +180,28 @@ export function ShareModal({ open, onClose, penId }: ShareModalProps) {
                 </label>
                 <select
                   id="embed-default-tab"
-                  value={defaultTab}
-                  onChange={(e) => setDefaultTab(e.target.value as 'result' | 'html' | 'css' | 'js')}
-                  className="h-10 w-full rounded-[6px] px-2.5 text-[13px]"
+                  value={effectiveDefaultTab}
+                  disabled={kind === 'backend'}
+                  onChange={(e) =>
+                    setDefaultTab(e.target.value as 'result' | 'html' | 'css' | 'js' | 'code')
+                  }
+                  className="h-10 w-full rounded-[6px] px-2.5 text-[13px] disabled:opacity-65"
                   style={{
                     backgroundColor: 'var(--bg-surface-1)',
                     color: 'var(--text-primary)',
                     border: '1px solid var(--border-subtle)',
                   }}
                 >
-                  <option value="result">Result</option>
-                  <option value="html">HTML</option>
-                  <option value="css">CSS</option>
-                  <option value="js">JS</option>
+                  {kind === 'backend' ? (
+                    <option value="code">Code ({backendSpec?.filename ?? 'source'})</option>
+                  ) : (
+                    <>
+                      <option value="result">Result</option>
+                      <option value="html">HTML</option>
+                      <option value="css">CSS</option>
+                      <option value="js">JS</option>
+                    </>
+                  )}
                 </select>
               </div>
 

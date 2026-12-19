@@ -39,17 +39,22 @@ export default async function EmbedPage({
     ? query['default-tab'][0]
     : query['default-tab'];
   const initialTab =
-    rawTab === 'html' || rawTab === 'css' || rawTab === 'js' || rawTab === 'result'
-      ? rawTab
-      : 'result';
+    pen.kind === 'backend'
+      ? 'code'
+      : rawTab === 'html' || rawTab === 'css' || rawTab === 'js' || rawTab === 'result'
+        ? rawTab
+        : 'result';
 
   return (
     <EmbedClient
       penId={pen.id}
       title={pen.title}
+      kind={pen.kind}
+      language={pen.language}
       html={pen.html}
       css={pen.css}
       js={pen.js}
+      code={pen.code}
       initialTab={initialTab}
     />
   );

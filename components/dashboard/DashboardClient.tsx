@@ -2,9 +2,13 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { ExternalLink, LogOut, Pencil, Plus, Trash2 } from 'lucide-react';
+import { getBackendLanguage } from '@/lib/languages';
 import type { PublicPen, PublicUser } from '@/lib/types';
+import { NewPenChooserModal } from '../editor/NewPenChooser';
 import { BrandMark } from '../ui/BrandMark';
+import { LanguageIcon } from '../ui/LanguageIcons';
 import { Modal } from '../ui/Modal';
 
 interface DashboardClientProps {
@@ -13,10 +17,12 @@ interface DashboardClientProps {
 }
 
 export function DashboardClient({ user, initialPens }: DashboardClientProps) {
+  const router = useRouter();
   const [pens, setPens] = useState<PublicPen[]>(initialPens);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftTitle, setDraftTitle] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<PublicPen | null>(null);
+  const [newPenOpen, setNewPenOpen] = useState(false);
   const [busy, setBusy] = useState(false);
 
   async function saveTitle(pen: PublicPen) {
@@ -79,8 +85,9 @@ export function DashboardClient({ user, initialPens }: DashboardClientProps) {
         </div>
 
         <div className="flex items-center gap-2">
-          <Link
-            href="/editor"
+          <button
+            type="button"
+            onClick={() => setNewPenOpen(true)}
             className="ui-transition inline-flex h-9 items-center gap-1.5 rounded-[6px] px-3 text-[13px] font-medium"
             style={{
               backgroundColor: 'var(--accent)',
@@ -89,7 +96,7 @@ export function DashboardClient({ user, initialPens }: DashboardClientProps) {
           >
             <Plus width={15} height={15} />
             <span>New Pen</span>
-          </Link>
+          </button>
           <button
             type="button"
             onClick={() => void handleSignOut()}
@@ -133,8 +140,9 @@ export function DashboardClient({ user, initialPens }: DashboardClientProps) {
             <p className="mt-1.5 text-[14px]" style={{ color: 'var(--text-secondary)' }}>
               Create a new pen in the editor and save it to manage it here.
             </p>
-            <Link
-              href="/editor"
+            <button
+              type="button"
+              onClick={() => setNewPenOpen(true)}
               className="ui-transition mt-5 inline-flex h-10 items-center justify-center rounded-[6px] px-4 text-[13px] font-medium"
               style={{
                 backgroundColor: 'var(--accent)',
@@ -142,7 +150,7 @@ export function DashboardClient({ user, initialPens }: DashboardClientProps) {
               }}
             >
               Create New Pen
-            </Link>
+            </button>
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -199,7 +207,32 @@ export function DashboardClient({ user, initialPens }: DashboardClientProps) {
                     </div>
                   )}
 
-                  <div className="mt-2 flex items-center gap-2 text-[12px]" style={{ color: 'var(--text-muted)' }}>
+                  <div className="mt-2 flex flex-wrap items-center gap-2 text-[12px]" style={{ color: 'var(--text-muted)' }}>
+                    {pen.kind === 'backend' && pen.language ? (
+                      <span
+                        className="inline-flex items-center gap-1 rounded-[4px] px-1.5 py-0.5 text-[11px] font-medium"
+                        style={{
+                          backgroundColor: 'var(--bg-surface-2)',
+                          color: 'var(--text-secondary)',
+                          border: '1px solid var(--border-subtle)',
+                        }}
+                      >
+                        <LanguageIcon panel={pen.language} size={12} />
+                        <span>{getBackendLanguage(pen.language).label}</span>
+                      </span>
+                    ) : (
+                      <span
+                        className="inline-flex items-center gap-1 rounded-[4px] px-1.5 py-0.5 text-[11px] font-medium"
+                        style={{
+                          backgroundColor: 'var(--bg-surface-2)',
+                          color: 'var(--text-secondary)',
+                          border: '1px solid var(--border-subtle)',
+                        }}
+                      >
+                        <LanguageIcon panel="html" size={12} />
+                        <span>Frontend</span>
+                      </span>
+                    )}
                     <span className="font-mono">/s/{pen.id}</span>
                     <span>-</span>
                     <span>{new Date(pen.updatedAt).toLocaleDateString('en-US')}</span>
@@ -273,6 +306,13 @@ export function DashboardClient({ user, initialPens }: DashboardClientProps) {
           </div>
         </div>
       </Modal>
+
+      <NewPenChooserModal
+        open={newPenOpen}
+        onClose={() => setNewPenOpen(false)}
+        onSelectFrontend={() => router.push('/editor?type=frontend')}
+        onSelectBackend={(lang) => router.push(`/editor?type=backend&lang=${lang}`)}
+      />
     </div>
   );
 }

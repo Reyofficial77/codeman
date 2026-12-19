@@ -2,7 +2,7 @@
 
 import React, { useEffect } from 'react';
 import { Minus, Plus, X } from 'lucide-react';
-import type { EditorSettings, ThemeMode } from '@/lib/types';
+import type { EditorSettings, PenKind, ThemeMode } from '@/lib/types';
 import { MAX_FONT_SIZE, MIN_FONT_SIZE } from '@/lib/validation';
 
 interface SettingsPopoverProps {
@@ -10,6 +10,7 @@ interface SettingsPopoverProps {
   onClose: () => void;
   settings: EditorSettings;
   onUpdate: (patch: Partial<EditorSettings>) => void;
+  kind?: PenKind;
 }
 
 function ToggleRow({
@@ -66,6 +67,7 @@ export function SettingsPopover({
   onClose,
   settings,
   onUpdate,
+  kind = 'frontend',
 }: SettingsPopoverProps) {
   useEffect(() => {
     if (!open) return;
@@ -187,25 +189,27 @@ export function SettingsPopover({
           </div>
         </div>
 
-        <div className="space-y-2" style={{ borderTop: '1px solid var(--border-subtle)', paddingTop: '12px' }}>
-          <h3 className="text-[12px] font-semibold uppercase tracking-[0.04em]" style={{ color: 'var(--text-muted)' }}>
-            Preview
-          </h3>
-          <ToggleRow
-            id="setting-auto-update"
-            label="Auto-Updating Preview"
-            description="Refresh after 800 ms pause"
-            checked={settings.autoUpdate}
-            onChange={(autoUpdate) => onUpdate({ autoUpdate })}
-          />
-          <ToggleRow
-            id="setting-disable-js"
-            label="Disable JS in Preview"
-            description="Pause script execution for this session"
-            checked={settings.disableJs}
-            onChange={(disableJs) => onUpdate({ disableJs })}
-          />
-        </div>
+        {kind === 'frontend' && (
+          <div className="space-y-2" style={{ borderTop: '1px solid var(--border-subtle)', paddingTop: '12px' }}>
+            <h3 className="text-[12px] font-semibold uppercase tracking-[0.04em]" style={{ color: 'var(--text-muted)' }}>
+              Preview
+            </h3>
+            <ToggleRow
+              id="setting-auto-update"
+              label="Auto-Updating Preview"
+              description="Refresh after 800 ms pause"
+              checked={settings.autoUpdate}
+              onChange={(autoUpdate) => onUpdate({ autoUpdate })}
+            />
+            <ToggleRow
+              id="setting-disable-js"
+              label="Disable JS in Preview"
+              description="Pause script execution for this session"
+              checked={settings.disableJs}
+              onChange={(disableJs) => onUpdate({ disableJs })}
+            />
+          </div>
+        )}
       </div>
     </div>
   );

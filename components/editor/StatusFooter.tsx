@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import type { PenKind } from '@/lib/types';
 import { MAX_TOTAL_CHARS } from '@/lib/validation';
 
 interface StatusFooterProps {
@@ -8,6 +9,7 @@ interface StatusFooterProps {
   disableJs: boolean;
   totalChars: number;
   onOpenSettings: () => void;
+  kind?: PenKind;
 }
 
 export function StatusFooter({
@@ -15,6 +17,7 @@ export function StatusFooter({
   disableJs,
   totalChars,
   onOpenSettings,
+  kind = 'frontend',
 }: StatusFooterProps) {
   const showCharCounter = totalChars >= 750_000;
   const overLimit = totalChars > MAX_TOTAL_CHARS;
@@ -33,7 +36,7 @@ export function StatusFooter({
       </div>
 
       <div className="flex shrink-0 items-center gap-3">
-        {disableJs && (
+        {kind === 'frontend' && disableJs && (
           <button
             type="button"
             onClick={onOpenSettings}
@@ -58,7 +61,7 @@ export function StatusFooter({
           </span>
         )}
 
-        <span className="hidden lg:inline">Alt+1/2/3 Tabs</span>
+        {kind === 'frontend' && <span className="hidden lg:inline">Alt+1/2/3 Tabs</span>}
         <span className="hidden md:inline">Ctrl+S Save</span>
         <span className="hidden md:inline">Ctrl+Enter Run</span>
       </div>

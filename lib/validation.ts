@@ -1,4 +1,5 @@
-import type { LayoutPreset, PenVisibility, VisibleEditors } from './types';
+import { isBackendLanguage } from './languages';
+import type { BackendLanguage, LayoutPreset, PenKind, PenVisibility, VisibleEditors } from './types';
 
 export const MAX_TOTAL_CHARS = 1_000_000;
 export const MAX_TITLE_LENGTH = 100;
@@ -9,25 +10,86 @@ export const MAX_FONT_SIZE = 20;
 
 export interface PenPayloadInput {
   title?: unknown;
+  kind?: unknown;
+  language?: unknown;
   html?: unknown;
   css?: unknown;
   js?: unknown;
+  code?: unknown;
   visibility?: unknown;
 }
 
 export interface ValidatedPenPayload {
   title: string;
+  kind: PenKind;
+  language: BackendLanguage | null;
   html: string;
   css: string;
   js: string;
+  code: string;
   visibility: PenVisibility;
 }
 
 export type ValidationResult<T> =
   | { ok: true; data: T }
-  | { ok: false; error: string; code: 'INVALID_TYPE' | 'LIMIT_EXCEEDED' | 'TITLE_TOO_LONG' };
+  | {
+      ok: false;
+      error: string;
+      code: 'INVALID_TYPE' | 'LIMIT_EXCEEDED' | 'TITLE_TOO_LONG' | 'INVALID_LANGUAGE';
+    };
 
 export function validatePenPayload(input: PenPayloadInput): ValidationResult<ValidatedPenPayload> {
+  const rawTitle = typeof input.title === 'string' ? input.title.trim() : 'Untitled';
+  const title = rawTitle.length > 0 ? rawTitle : 'Untitled';
+  if (title.length > MAX_TITLE_LENGTH) {
+    return {
+      ok: false,
+      error: `Title must be ${MAX_TITLE_LENGTH} characters or fewer.`,
+      code: 'TITLE_TOO_LONG',
+    };
+  }
+
+  const visibility: PenVisibility =
+    input.visibility === 'private' || input.visibility === 'secret-link'
+      ? input.visibility
+      : 'public';
+
+  const kind: PenKind = input.kind === 'backend' ? 'backend' : 'frontend';
+
+  if (kind === 'backend') {
+    if (!isBackendLanguage(input.language)) {
+      return {
+        ok: false,
+        error: 'Unsupported backend language.',
+        code: 'INVALID_LANGUAGE',
+      };
+    }
+    if (input.code !== undefined && typeof input.code !== 'string') {
+      return { ok: false, error: 'Code field must be a string.', code: 'INVALID_TYPE' };
+    }
+    const code = typeof input.code === 'string' ? input.code : '';
+    if (code.length > MAX_TOTAL_CHARS) {
+      return {
+        ok: false,
+        error: `Total code length (${code.length.toLocaleString('en-US')} characters) exceeds the ${MAX_TOTAL_CHARS.toLocaleString('en-US')} character limit.`,
+        code: 'LIMIT_EXCEEDED',
+      };
+    }
+    return {
+      ok: true,
+      data: {
+        title,
+        kind: 'backend',
+        language: input.language,
+        html: '',
+        css: '',
+        js: '',
+        code,
+        visibility,
+      },
+    };
+  }
+
   const html = typeof input.html === 'string' ? input.html : '';
   const css = typeof input.css === 'string' ? input.css : '';
   const js = typeof input.js === 'string' ? input.js : '';
@@ -40,16 +102,6 @@ export function validatePenPayload(input: PenPayloadInput): ValidationResult<Val
     return { ok: false, error: 'Editor fields must be strings.', code: 'INVALID_TYPE' };
   }
 
-  const rawTitle = typeof input.title === 'string' ? input.title.trim() : 'Untitled';
-  const title = rawTitle.length > 0 ? rawTitle : 'Untitled';
-  if (title.length > MAX_TITLE_LENGTH) {
-    return {
-      ok: false,
-      error: `Title must be ${MAX_TITLE_LENGTH} characters or fewer.`,
-      code: 'TITLE_TOO_LONG',
-    };
-  }
-
   const totalChars = html.length + css.length + js.length;
   if (totalChars > MAX_TOTAL_CHARS) {
     return {
@@ -59,15 +111,39 @@ export function validatePenPayload(input: PenPayloadInput): ValidationResult<Val
     };
   }
 
-  const visibility: PenVisibility =
-    input.visibility === 'private' || input.visibility === 'secret-link'
-      ? input.visibility
-      : 'public';
-
   return {
     ok: true,
-    data: { title, html, css, js, visibility },
+    data: {
+      title,
+      kind: 'frontend',
+      language: null,
+      html,
+      css,
+      js,
+      code: '',
+      visibility,
+    },
   };
+}
+
+export function parsePenTypeParam(
+  value: string | string[] | null | undefined
+): PenKind | undefined {
+  const raw = Array.isArray(value) ? value[0] : value;
+  if (raw === 'frontend' || raw === 'backend') {
+    return raw;
+  }
+  return undefined;
+}
+
+export function parseBackendLanguageParam(
+  value: string | string[] | null | undefined
+): BackendLanguage | undefined {
+  const raw = Array.isArray(value) ? value[0] : value;
+  if (isBackendLanguage(raw)) {
+    return raw;
+  }
+  return undefined;
 }
 
 export function parseLayoutParam(value: string | string[] | null | undefined): LayoutPreset {
